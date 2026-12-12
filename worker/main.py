@@ -1,4 +1,4 @@
-﻿from datetime import datetime, timezone
+﻿from datetime import datetime, timedelta, timezone
 import os
 import time
 from typing import Any
@@ -20,6 +20,13 @@ def env_float(name: str, default: float) -> float:
     return float(val)
 
 
+def env_bool(name: str, default: bool) -> bool:
+    val = os.getenv(name)
+    if val is None or val.strip() == "":
+        return default
+    return val.strip().lower() in {"1", "true", "yes", "on"}
+
+
 def parse_net_utc(net_str: str | None) -> tuple[datetime | None, str | None, str | None]:
     if not net_str or not isinstance(net_str, str):
         return None, None, None
@@ -29,6 +36,87 @@ def parse_net_utc(net_str: str | None) -> tuple[datetime | None, str | None, str
         return None, None, None
     hour_dt = dt.replace(minute=0, second=0, microsecond=0)
     return dt, dt.strftime("%Y-%m-%d"), hour_dt.strftime("%Y-%m-%dT%H:00")
+
+
+def extract_orbit_and_mission(item: dict[str, Any]) -> tuple[str | None, str | None]:
+    mission = item.get("mission") or {}
+    mission_type_raw = mission.get("type")
+    mission_type = str(mission_type_raw).strip() if mission_type_raw and str(mission_type_raw).strip() else None
+
+    orbit = mission.get("orbit") or {}
+    orbit_raw = orbit.get("name") or orbit.get("abbrev")
+    orbit_name = str(orbit_raw).strip() if orbit_raw and str(orbit_raw).strip() else None
+
+    if not orbit_name:
+        combined = f"{mission_type or ''} {item.get('name') or ''}".lower()
+        if "mars" in combined:
+            orbit_name = "Mars / Interplanetary"
+        elif "moon" in combined or "lunar" in combined or "artemis" in combined:
+            orbit_name = "Lunar"
+        elif "geo" in combined or "gto" in combined:
+            orbit_name = "Geostationary / GTO"
+        else:
+            orbit_name = "Low Earth Orbit (LEO)"
+
+    return orbit_name, mission_type
+
+
+def classify_reason(
+    item: dict[str, Any],
+    weather_sample: dict[str, float | None] | None = None,
+) -> tuple[str, str | None]:
+    status_obj = item.get("status") or {}
+    abbrev = str(status_obj.get("abbrev") or "").strip().upper()
+    status_name = str(status_obj.get("name") or "").strip()
+    status_desc = str(status_obj.get("description") or "").strip()
+    hold_reason = str(item.get("holdreason") or "").strip()
+    fail_reason = str(item.get("failreason") or "").strip()
+
+    explicit_issues = [p for p in [hold_reason, fail_reason] if p]
+    detail_text = " | ".join(explicit_issues)[:400] if explicit_issues else (status_desc[:400] if status_desc else None)
+    issue_haystack = f"{hold_reason} {fail_reason}".lower()
+    full_haystack = f"{status_name} {hold_reason} {fail_reason} {status_desc}".lower()
+
+    weather_keywords = ("weather", "wind", "rain", "storm", "lightning", "cloud", "shear", "wx", "vjetar", "vrijeme")
+    technical_keywords = ("engine", "propulsion", "telemetry", "avionics", "valve", "sensor", "malfunction", "anomaly", "technical", "stage", "booster", "cryo")
+    range_payload_keywords = ("range", "ship", "boat", "aircraft", "payload", "customer", "safety", "pad", "scrub")
+
+    is_disrupted = abbrev in {"HOLD", "TBC", "TBD", "DF", "F", "PF"} or any(
+        w in status_name.lower() for w in ("hold", "scrub", "fail", "abort", "postpon", "delay")
+    )
+
+    if any(k in issue_haystack for k in weather_keywords) or (is_disrupted and any(k in full_haystack for k in weather_keywords)):
+        return "weather", detail_text or status_name or "Weather-related disruption"
+
+    if is_disrupted and weather_sample:
+        wind = weather_sample.get("wind_speed_10m")
+        gusts = weather_sample.get("wind_gusts_10m")
+        precip = weather_sample.get("precipitation")
+        severe_wx = (
+            (wind is not None and wind >= 35.0)
+            or (gusts is not None and gusts >= 50.0)
+            or (precip is not None and precip >= 1.5)
+        )
+        if severe_wx and not any(k in full_haystack for k in technical_keywords):
+            extra = detail_text or f"Elevated wind/gusts/precip during {abbrev or status_name}"
+            return "weather", extra
+
+    if is_disrupted:
+        if any(k in full_haystack for k in technical_keywords):
+            return "technical", detail_text or status_name or "Technical / vehicle issue"
+        if any(k in full_haystack for k in range_payload_keywords):
+            return "range_or_payload", detail_text or status_name or "Range / safety / payload"
+        if explicit_issues:
+            return "other_known", detail_text
+        return "unknown", status_name or "Disrupted / TBD / TBC without explicit reason"
+
+    if abbrev in {"GO", "SVC", "SUCCESS"}:
+        return "none_scheduled_or_success", status_name or None
+
+    if explicit_issues:
+        return "other_known", detail_text
+
+    return "unknown", status_name or None
 
 
 class RateLimiter:
@@ -92,6 +180,20 @@ def request_json_with_retry(
     raise last_exc
 
 
+def ensure_schema_extensions(conn: psycopg.Connection) -> None:
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            ALTER TABLE launches
+                ADD COLUMN IF NOT EXISTS status_name TEXT,
+                ADD COLUMN IF NOT EXISTS orbit_name TEXT,
+                ADD COLUMN IF NOT EXISTS mission_type TEXT,
+                ADD COLUMN IF NOT EXISTS reason_category TEXT,
+                ADD COLUMN IF NOT EXISTS reason_detail TEXT;
+            """
+        )
+
+
 def start_etl_run(conn: psycopg.Connection) -> int:
     with conn.cursor() as cur:
         cur.execute("INSERT INTO etl_runs (status) VALUES ('running') RETURNING id;")
@@ -122,10 +224,20 @@ def finish_etl_run(
         )
 
 
-def upsert_launch(conn: psycopg.Connection, item: dict[str, Any], net_dt: datetime | None) -> int:
+def upsert_launch(
+    conn: psycopg.Connection,
+    item: dict[str, Any],
+    net_dt: datetime | None,
+    reason_category: str,
+    reason_detail: str | None,
+) -> int:
     external_id = str(item.get("id") or "")
     name = str(item.get("name") or "Unknown Launch")
-    status_abbrev = ((item.get("status") or {}).get("abbrev"))
+    status_obj = item.get("status") or {}
+    status_abbrev = status_obj.get("abbrev")
+    status_name = status_obj.get("name")
+    orbit_name, mission_type = extract_orbit_and_mission(item)
+
     pad = item.get("pad") or {}
     pad_name = pad.get("name")
     location_name = ((pad.get("location") or {}).get("name"))
@@ -139,14 +251,20 @@ def upsert_launch(conn: psycopg.Connection, item: dict[str, Any], net_dt: dateti
         cur.execute(
             """
             INSERT INTO launches (
-                external_id, name, net_utc, status_abbrev,
+                external_id, name, net_utc, status_abbrev, status_name,
+                orbit_name, mission_type, reason_category, reason_detail,
                 pad_name, location_name, latitude, longitude, fetched_at
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NOW())
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
             ON CONFLICT (external_id) DO UPDATE SET
                 name = EXCLUDED.name,
                 net_utc = EXCLUDED.net_utc,
                 status_abbrev = EXCLUDED.status_abbrev,
+                status_name = EXCLUDED.status_name,
+                orbit_name = EXCLUDED.orbit_name,
+                mission_type = EXCLUDED.mission_type,
+                reason_category = EXCLUDED.reason_category,
+                reason_detail = EXCLUDED.reason_detail,
                 pad_name = EXCLUDED.pad_name,
                 location_name = EXCLUDED.location_name,
                 latitude = EXCLUDED.latitude,
@@ -154,10 +272,32 @@ def upsert_launch(conn: psycopg.Connection, item: dict[str, Any], net_dt: dateti
                 fetched_at = NOW()
             RETURNING id;
             """,
-            (external_id, name, net_dt, status_abbrev, pad_name, location_name, lat, lon),
+            (
+                external_id, name, net_dt, status_abbrev, status_name,
+                orbit_name, mission_type, reason_category, reason_detail,
+                pad_name, location_name, lat, lon,
+            ),
         )
         row = cur.fetchone()
         return int(row[0])
+
+
+def update_launch_reason(
+    conn: psycopg.Connection,
+    launch_id: int,
+    reason_category: str,
+    reason_detail: str | None,
+) -> None:
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            UPDATE launches
+            SET reason_category = %s,
+                reason_detail = COALESCE(%s, reason_detail)
+            WHERE id = %s;
+            """,
+            (reason_category, reason_detail, launch_id),
+        )
 
 
 def fetch_and_upsert_weather(
@@ -173,7 +313,7 @@ def fetch_and_upsert_weather(
     archive_url: str,
     max_retries: int,
     backoff_base: float,
-) -> bool:
+) -> tuple[bool, dict[str, float | None] | None]:
     now_utc = datetime.now(timezone.utc)
     endpoint_type = "archive" if net_dt.date() < now_utc.date() else "forecast"
     base_url = archive_url if endpoint_type == "archive" else forecast_url
@@ -199,7 +339,7 @@ def fetch_and_upsert_weather(
     hourly = data.get("hourly") or {}
     times = hourly.get("time") or []
     if hour_slot not in times:
-        return False
+        return False, None
 
     idx = times.index(hour_slot)
 
@@ -235,7 +375,66 @@ def fetch_and_upsert_weather(
             """,
             (launch_id, hour_dt, temp, wind, gusts, precip, clouds, endpoint_type),
         )
-    return True
+
+    sample = {
+        "temperature_2m": temp,
+        "wind_speed_10m": wind,
+        "wind_gusts_10m": gusts,
+        "precipitation": precip,
+        "cloud_cover": clouds,
+    }
+    return True, sample
+
+
+def process_launch_batch(
+    client: httpx.Client,
+    conn: psycopg.Connection,
+    items: list[Any],
+    forecast_url: str,
+    archive_url: str,
+    max_retries: int,
+    backoff_base: float,
+) -> tuple[int, int]:
+    launches_count = 0
+    weather_count = 0
+
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        net_dt, date_str, hour_slot = parse_net_utc(item.get("net"))
+        initial_cat, initial_detail = classify_reason(item, None)
+        launch_id = upsert_launch(conn, item, net_dt, initial_cat, initial_detail)
+        launches_count += 1
+
+        pad = item.get("pad") or {}
+        lat_raw = pad.get("latitude")
+        lon_raw = pad.get("longitude")
+        if net_dt is not None and date_str and hour_slot and lat_raw is not None and lon_raw is not None:
+            try:
+                saved, sample = fetch_and_upsert_weather(
+                    client=client,
+                    conn=conn,
+                    launch_id=launch_id,
+                    lat=float(lat_raw),
+                    lon=float(lon_raw),
+                    net_dt=net_dt,
+                    date_str=date_str,
+                    hour_slot=hour_slot,
+                    forecast_url=forecast_url,
+                    archive_url=archive_url,
+                    max_retries=max_retries,
+                    backoff_base=backoff_base,
+                )
+                if saved:
+                    weather_count += 1
+                    refined_cat, refined_detail = classify_reason(item, sample)
+                    if refined_cat != initial_cat or refined_detail != initial_detail:
+                        update_launch_reason(conn, launch_id, refined_cat, refined_detail)
+                time.sleep(0.15)
+            except Exception as w_exc:
+                print(f"[warn] Greška pri dohvatu vremena za launch_id={launch_id}: {w_exc}")
+
+    return launches_count, weather_count
 
 
 def run_etl_cycle(db_url: str, ll2_limiter: RateLimiter) -> None:
@@ -243,6 +442,9 @@ def run_etl_cycle(db_url: str, ll2_limiter: RateLimiter) -> None:
     forecast_url = os.getenv("OPEN_METEO_FORECAST_URL", "https://api.open-meteo.com/v1/forecast")
     archive_url = os.getenv("OPEN_METEO_ARCHIVE_URL", "https://archive-api.open-meteo.com/v1/archive")
     limit_per_run = env_int("ETL_LAUNCH_LIMIT", 5)
+    include_history = env_bool("ETL_INCLUDE_HISTORY", True)
+    history_days = max(1, env_int("ETL_HISTORY_DAYS", 365))
+    history_limit = env_int("ETL_HISTORY_LIMIT", 15)
     timeout_sec = env_float("HTTP_TIMEOUT_SECONDS", 15.0)
     max_retries = env_int("HTTP_MAX_RETRIES", 3)
     backoff_base = env_float("HTTP_BACKOFF_BASE", 1.5)
@@ -251,51 +453,59 @@ def run_etl_cycle(db_url: str, ll2_limiter: RateLimiter) -> None:
     weather_upserted = 0
 
     with psycopg.connect(db_url, connect_timeout=5) as conn:
+        ensure_schema_extensions(conn)
+        conn.commit()
         run_id = start_etl_run(conn)
         conn.commit()
         try:
-            launches_url = f"{ll2_base}/launch/upcoming/"
             with httpx.Client(timeout=timeout_sec) as client:
-                payload = request_json_with_retry(
+                upcoming_payload = request_json_with_retry(
                     client=client,
-                    url=launches_url,
+                    url=f"{ll2_base}/launch/upcoming/",
                     params={"limit": limit_per_run},
                     limiter=ll2_limiter,
                     max_retries=max_retries,
                     backoff_base=backoff_base,
                 )
-                results = payload.get("results") or []
+                up_l, up_w = process_launch_batch(
+                    client=client,
+                    conn=conn,
+                    items=upcoming_payload.get("results") or [],
+                    forecast_url=forecast_url,
+                    archive_url=archive_url,
+                    max_retries=max_retries,
+                    backoff_base=backoff_base,
+                )
+                launches_upserted += up_l
+                weather_upserted += up_w
 
-                for item in results:
-                    if not isinstance(item, dict):
-                        continue
-                    net_dt, date_str, hour_slot = parse_net_utc(item.get("net"))
-                    launch_id = upsert_launch(conn, item, net_dt)
-                    launches_upserted += 1
-
-                    pad = item.get("pad") or {}
-                    lat_raw = pad.get("latitude")
-                    lon_raw = pad.get("longitude")
-                    if net_dt is not None and date_str and hour_slot and lat_raw is not None and lon_raw is not None:
-                        try:
-                            saved = fetch_and_upsert_weather(
-                                client=client,
-                                conn=conn,
-                                launch_id=launch_id,
-                                lat=float(lat_raw),
-                                lon=float(lon_raw),
-                                net_dt=net_dt,
-                                date_str=date_str,
-                                hour_slot=hour_slot,
-                                forecast_url=forecast_url,
-                                archive_url=archive_url,
-                                max_retries=max_retries,
-                                backoff_base=backoff_base,
-                            )
-                            if saved:
-                                weather_upserted += 1
-                        except Exception as w_exc:
-                            print(f"[warn] Greška pri dohvatu vremena za launch_id={launch_id}: {w_exc}")
+                if include_history and history_limit > 0:
+                    now_utc = datetime.now(timezone.utc)
+                    since_iso = (now_utc - timedelta(days=history_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                    until_iso = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+                    hist_payload = request_json_with_retry(
+                        client=client,
+                        url=f"{ll2_base}/launch/previous/",
+                        params={
+                            "limit": history_limit,
+                            "net__gte": since_iso,
+                            "net__lte": until_iso,
+                        },
+                        limiter=ll2_limiter,
+                        max_retries=max_retries,
+                        backoff_base=backoff_base,
+                    )
+                    hist_l, hist_w = process_launch_batch(
+                        client=client,
+                        conn=conn,
+                        items=hist_payload.get("results") or [],
+                        forecast_url=forecast_url,
+                        archive_url=archive_url,
+                        max_retries=max_retries,
+                        backoff_base=backoff_base,
+                    )
+                    launches_upserted += hist_l
+                    weather_upserted += hist_w
 
             finish_etl_run(conn, run_id, "success", launches_upserted, weather_upserted, None)
             conn.commit()
