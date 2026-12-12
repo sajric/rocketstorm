@@ -1,0 +1,197 @@
+﻿<!DOCTYPE html>
+<html lang="bs">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RocketStorm — Lansiranja i Vrijeme na Rampi</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; margin: 0; background: #0f172a; color: #e2e8f0; }
+    header { background: #1e293b; padding: 16px 24px; border-bottom: 1px solid #334155; display: flex; justify-content: space-between; align-items: center; }
+    .container { max-width: 1120px; margin: 24px auto; padding: 0 16px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 20px; }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 14px; }
+    .val { font-size: 1.5rem; font-weight: 700; color: #38bdf8; margin-top: 4px; }
+    table { width: 100%; border-collapse: collapse; background: #1e293b; border-radius: 8px; overflow: hidden; margin-bottom: 24px; }
+    th, td { padding: 10px 12px; border-bottom: 1px solid #334155; text-align: left; font-size: 0.9rem; }
+    th { background: #0f172a; color: #94a3b8; }
+    .badge { padding: 2px 8px; border-radius: 999px; font-size: 0.8rem; font-weight: 600; }
+    .low { background: #064e3b; color: #6ee7b7; }
+    .moderate { background: #78350f; color: #fcd34d; }
+    .high { background: #7f1d1d; color: #fca5a5; }
+    .unknown { background: #334155; color: #cbd5e1; }
+    input, button { padding: 8px 12px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: #f8fafc; }
+    button { background: #0284c7; border: none; cursor: pointer; font-weight: 600; }
+    button:hover { background: #0369a1; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+    .muted { color: #94a3b8; font-size: 0.85rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <strong>RocketStorm</strong> <span class="muted">— Analitika lansiranja i vremena na lansirnoj rampi</span>
+    </div>
+    <div id="healthStatus" class="muted">Provjera API-ja...</div>
+  </header>
+
+  <div class="container">
+    <div class="grid" id="summaryCards"></div>
+
+    <h2>Lansiranja i procjena rizika od vjetra</h2>
+    <div class="row">
+      <input id="locationFilter" placeholder="Filtriraj po lokaciji (npr. CA, Guiana)..." />
+      <button onclick="loadDashboard()">Osvježi podatke</button>
+      <span id="lastSynced" class="muted"></span>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>Lansiranje</th>
+          <th>NET (UTC)</th>
+          <th>Lokacija</th>
+          <th>Temp (°C)</th>
+          <th>Vjetar / Udari (km/h)</th>
+          <th>Rizik</th>
+        </tr>
+      </thead>
+      <tbody id="launchesBody"></tbody>
+    </table>
+
+    <h2>Admin panel (JWT prijava i ETL pregled)</h2>
+    <div class="card">
+      <div class="row">
+        <input id="authUser" placeholder="Korisničko ime" value="admin" />
+        <input id="authPass" type="password" placeholder="Lozinka" value="admin123" />
+        <button onclick="loginUser()">Prijava</button>
+        <button onclick="registerAdmin()">Registruj admina</button>
+        <button onclick="loadEtlRuns()">Učitaj ETL logove</button>
+        <button onclick="triggerEtl()">Pokreni ETL ciklus</button>
+      </div>
+      <div id="authInfo" class="muted">Nisi prijavljena. Za /admin/etl/* rute potreban je JWT token sa rolom admin.</div>
+      <pre id="adminOutput" class="muted" style="white-space: pre-wrap; margin-top: 10px;"></pre>
+    </div>
+  </div>
+
+  <script>
+    const API_BASE = "http://localhost:8000";
+    let jwtToken = null;
+
+    async function checkHealth() {
+      const el = document.getElementById("healthStatus");
+      try {
+        const r = await fetch(`${API_BASE}/health`);
+        const d = await r.json();
+        el.textContent = r.ok ? `API: ${d.status} | DB: ${d.database}` : `API degradiran (${r.status})`;
+      } catch {
+        el.textContent = "API nedostupan (keširani prikaz ako postoji)";
+      }
+    }
+
+    async function loadDashboard() {
+      await checkHealth();
+      const loc = document.getElementById("locationFilter").value.trim();
+      const q = loc ? `?location=${encodeURIComponent(loc)}` : "";
+
+      const [sumRes, riskRes, launchesRes] = await Promise.all([
+        fetch(`${API_BASE}/api/v1/analytics/weather-summary`),
+        fetch(`${API_BASE}/api/v1/analytics/wind-risk`),
+        fetch(`${API_BASE}/api/v1/launches${q}`)
+      ]);
+
+      const sum = await sumRes.json();
+      const risk = await riskRes.json();
+      const launches = await launchesRes.json();
+
+      document.getElementById("lastSynced").textContent =
+        launches.last_synced_at ? `Zadnja sinhronizacija: ${launches.last_synced_at}` : "";
+
+      document.getElementById("summaryCards").innerHTML = `
+        <div class="card"><div class="muted">Ukupno lansiranja</div><div class="val">${sum.total_launches ?? 0}</div></div>
+        <div class="card"><div class="muted">Sa vremenskim podacima</div><div class="val">${sum.launches_with_weather ?? 0}</div></div>
+        <div class="card"><div class="muted">Prosječan vjetar</div><div class="val">${sum.avg_wind_speed_kmh ?? "-"} km/h</div></div>
+        <div class="card"><div class="muted">Maks. udar vjetra</div><div class="val">${sum.max_wind_gusts_kmh ?? "-"} km/h</div></div>
+      `;
+
+      const riskById = new Map((risk.items || []).map(x => [x.launch_id, x]));
+      const tbody = document.getElementById("launchesBody");
+      tbody.innerHTML = (launches.items || []).map(item => {
+        const rk = riskById.get(item.id) || { risk_level: "unknown", reasons: [] };
+        const windTxt = (item.wind_speed_10m != null || item.wind_gusts_10m != null)
+          ? `${item.wind_speed_10m ?? "-"} / ${item.wind_gusts_10m ?? "-"}`
+          : "Nema podatka";
+        return `
+          <tr>
+            <td><strong>${item.name}</strong></td>
+            <td>${item.net_utc ?? "-"}</td>
+            <td>${item.location_name ?? "-"}</td>
+            <td>${item.temperature_2m ?? "-"}</td>
+            <td>${windTxt}</td>
+            <td><span class="badge ${rk.risk_level}" title="${(rk.reasons || []).join(" ")}">${rk.risk_level}</span></td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    async function registerAdmin() {
+      const username = document.getElementById("authUser").value.trim();
+      const password = document.getElementById("authPass").value;
+      const r = await fetch(`${API_BASE}/api/v1/auth/register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, password, role: "admin" })
+      });
+      const d = await r.json();
+      if (r.ok && d.access_token) {
+        jwtToken = d.access_token;
+        document.getElementById("authInfo").textContent = `Registrovan i prijavljen kao ${d.user.username} (${d.user.role}).`;
+      } else {
+        document.getElementById("adminOutput").textContent = JSON.stringify(d, null, 2);
+      }
+    }
+
+    async function loginUser() {
+      const username = document.getElementById("authUser").value.trim();
+      const password = document.getElementById("authPass").value;
+      const r = await fetch(`${API_BASE}/api/v1/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, password })
+      });
+      const d = await r.json();
+      if (r.ok && d.access_token) {
+        jwtToken = d.access_token;
+        document.getElementById("authInfo").textContent = `Prijavljen kao ${d.user.username} (${d.user.role}).`;
+      } else {
+        document.getElementById("adminOutput").textContent = JSON.stringify(d, null, 2);
+      }
+    }
+
+    async function loadEtlRuns() {
+      if (!jwtToken) {
+        document.getElementById("adminOutput").textContent = "Prvo se prijavi ili registruj admin korisnika.";
+        return;
+      }
+      const r = await fetch(`${API_BASE}/api/v1/admin/etl/runs`, {
+        headers: { "Authorization": `Bearer ${jwtToken}` }
+      });
+      const d = await r.json();
+      document.getElementById("adminOutput").textContent = JSON.stringify(d, null, 2);
+    }
+
+    async function triggerEtl() {
+      if (!jwtToken) {
+        document.getElementById("adminOutput").textContent = "Prvo se prijavi ili registruj admin korisnika.";
+        return;
+      }
+      const r = await fetch(`${API_BASE}/api/v1/admin/etl/run?launch_limit=3`, {
+        method: "POST",
+        headers: { "Authorization": `Bearer ${jwtToken}` }
+      });
+      const d = await r.json();
+      document.getElementById("adminOutput").textContent = JSON.stringify(d, null, 2);
+    }
+
+    loadDashboard();
+  </script>
+</body>
+</html>

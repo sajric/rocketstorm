@@ -20,6 +20,8 @@
     container_name: rocketstorm_api
     env_file:
       - .env
+    volumes:
+      - ./worker:/worker:ro
     depends_on:
       db:
         condition: service_healthy
@@ -34,6 +36,14 @@
     depends_on:
       db:
         condition: service_healthy
+
+  web:
+    build: ./web
+    container_name: rocketstorm_web
+    depends_on:
+      - api
+    ports:
+      - "8080:80"
 
 volumes:
   pgdata:

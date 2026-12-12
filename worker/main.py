@@ -64,6 +64,8 @@ def request_json_with_retry(
             if limiter is not None:
                 limiter.wait_for_slot()
             resp = client.get(url, params=params)
+            if 400 <= resp.status_code < 500 and resp.status_code != 429:
+                resp.raise_for_status()
             if resp.status_code == 429 or resp.status_code >= 500:
                 raise httpx.HTTPStatusError(
                     f"HTTP {resp.status_code} sa {url}",
@@ -73,22 +75,26 @@ def request_json_with_retry(
             resp.raise_for_status()
             data = resp.json()
             return data if isinstance(data, dict) else {}
-        except (httpx.TimeoutException, httpx.TransportError, httpx.HTTPStatusError) as exc:
+        except httpx.HTTPStatusError as exc:
+            if exc.response is not None and 400 <= exc.response.status_code < 500 and exc.response.status_code != 429:
+                raise
             last_exc = exc
-            if attempt == max_retries:
-                break
-            delay = backoff_base * (2 ** (attempt - 1))
-            print(f"[retry] Pokušaj {attempt}/{max_retries} za {url} nije uspio ({exc}). Čekam {delay:.1f}s...")
-            time.sleep(delay)
+        except (httpx.TimeoutException, httpx.TransportError) as exc:
+            last_exc = exc
+
+        if attempt == max_retries:
+            break
+        delay = backoff_base * (2 ** (attempt - 1))
+        print(f"[retry] Pokušaj {attempt}/{max_retries} za {url} nije uspio ({last_exc}). Čekam {delay:.1f}s...")
+        time.sleep(delay)
+
     assert last_exc is not None
     raise last_exc
 
 
 def start_etl_run(conn: psycopg.Connection) -> int:
     with conn.cursor() as cur:
-        cur.execute(
-            "INSERT INTO etl_runs (status) VALUES ('running') RETURNING id;"
-        )
+        cur.execute("INSERT INTO etl_runs (status) VALUES ('running') RETURNING id;")
         row = cur.fetchone()
         return int(row[0])
 

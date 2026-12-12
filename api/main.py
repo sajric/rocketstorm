@@ -3,9 +3,12 @@ import hashlib
 import hmac
 import os
 import secrets
+import subprocess
+import sys
 from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, status
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 import jwt
 import psycopg
@@ -13,6 +16,13 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 
 app = FastAPI(title="RocketStorm API", version="0.1.0")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 bearer_scheme = HTTPBearer(auto_error=False)
 
 
@@ -173,19 +183,23 @@ def register(body: RegisterRequest) -> dict[str, Any]:
     pw_hash = hash_password(body.password)
     try:
         with get_conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    INSERT INTO users (username, password_hash, role)
-                    VALUES (%s, %s, %s)
-                    RETURNING id, username, role, created_at;
-                    """,
-                    (body.username.strip(), pw_hash, body.role),
-                )
-                user = cur.fetchone()
-            conn.commit()
-    except psycopg.errors.UniqueViolation:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Korisničko ime već postoji.")
+            try:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO users (username, password_hash, role)
+                        VALUES (%s, %s, %s)
+                        RETURNING id, username, role, created_at;
+                        """,
+                        (body.username.strip(), pw_hash, body.role),
+                    )
+                    user = cur.fetchone()
+                conn.commit()
+            except psycopg.errors.UniqueViolation:
+                conn.rollback()
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Korisničko ime već postoji.")
+    except HTTPException:
+        raise
 
     token = create_access_token(user["id"], user["username"], user["role"])
     return {"access_token": token, "token_type": "bearer", "user": user}
@@ -419,10 +433,6 @@ def trigger_etl_run(
     launch_limit: int = Query(default=3, ge=1, le=20),
     _admin: dict[str, Any] = Depends(require_admin),
 ) -> dict[str, Any]:
-    # Pokreće jednokratni ETL ciklus u pozadini/procesu ako worker modul postoji
-    import subprocess
-    import sys
-
     env = os.environ.copy()
     env["ETL_RUN_ONCE"] = "true"
     env["ETL_LAUNCH_LIMIT"] = str(launch_limit)
