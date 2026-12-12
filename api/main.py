@@ -3,8 +3,6 @@ import hashlib
 import hmac
 import os
 import secrets
-import subprocess
-import sys
 from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, status
@@ -15,15 +13,16 @@ import psycopg
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 
-app = FastAPI(title="RocketStorm API", version="0.1.0")
+app = FastAPI(title="RocketStorm API", version="0.2.0")
+bearer_scheme = HTTPBearer(auto_error=False)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
-bearer_scheme = HTTPBearer(auto_error=False)
 
 
 def get_db_url() -> str:
@@ -183,23 +182,19 @@ def register(body: RegisterRequest) -> dict[str, Any]:
     pw_hash = hash_password(body.password)
     try:
         with get_conn() as conn:
-            try:
-                with conn.cursor() as cur:
-                    cur.execute(
-                        """
-                        INSERT INTO users (username, password_hash, role)
-                        VALUES (%s, %s, %s)
-                        RETURNING id, username, role, created_at;
-                        """,
-                        (body.username.strip(), pw_hash, body.role),
-                    )
-                    user = cur.fetchone()
-                conn.commit()
-            except psycopg.errors.UniqueViolation:
-                conn.rollback()
-                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Korisničko ime već postoji.")
-    except HTTPException:
-        raise
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO users (username, password_hash, role)
+                    VALUES (%s, %s, %s)
+                    RETURNING id, username, role, created_at;
+                    """,
+                    (body.username.strip(), pw_hash, body.role),
+                )
+                user = cur.fetchone()
+            conn.commit()
+    except psycopg.errors.UniqueViolation:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Korisničko ime već postoji.")
 
     token = create_access_token(user["id"], user["username"], user["role"])
     return {"access_token": token, "token_type": "bearer", "user": user}
@@ -233,10 +228,11 @@ def me(current_user: dict[str, Any] = Depends(get_current_user)) -> dict[str, An
 
 @app.get("/api/v1/launches")
 def list_launches(
-    limit: int = Query(default=20, ge=1, le=100),
+    limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     location: str | None = Query(default=None),
     has_weather: bool | None = Query(default=None),
+    period: Literal["all", "past", "upcoming"] = Query(default="all"),
 ) -> dict[str, Any]:
     conditions: list[str] = []
     params: list[Any] = []
@@ -248,6 +244,10 @@ def list_launches(
         conditions.append("w.id IS NOT NULL")
     elif has_weather is False:
         conditions.append("w.id IS NULL")
+    if period == "past":
+        conditions.append("l.net_utc < NOW()")
+    elif period == "upcoming":
+        conditions.append("l.net_utc >= NOW()")
 
     where_sql = ("WHERE " + " AND ".join(conditions)) if conditions else ""
     params.extend([limit, offset])
@@ -259,6 +259,11 @@ def list_launches(
             l.name,
             l.net_utc,
             l.status_abbrev,
+            l.status_name,
+            l.orbit_name,
+            l.mission_type,
+            l.reason_category,
+            l.reason_detail,
             l.pad_name,
             l.location_name,
             l.latitude,
@@ -273,7 +278,7 @@ def list_launches(
         FROM launches l
         LEFT JOIN launch_weather w ON w.launch_id = l.id
         {where_sql}
-        ORDER BY l.net_utc ASC NULLS LAST, l.id ASC
+        ORDER BY l.net_utc DESC NULLS LAST, l.id DESC
         LIMIT %s OFFSET %s;
     """
 
@@ -302,6 +307,11 @@ def get_launch(launch_id: int) -> dict[str, Any]:
             l.name,
             l.net_utc,
             l.status_abbrev,
+            l.status_name,
+            l.orbit_name,
+            l.mission_type,
+            l.reason_category,
+            l.reason_detail,
             l.pad_name,
             l.location_name,
             l.latitude,
@@ -366,7 +376,7 @@ def analytics_wind_risk() -> dict[str, Any]:
             w.precipitation
         FROM launches l
         LEFT JOIN launch_weather w ON w.launch_id = l.id
-        ORDER BY l.net_utc ASC NULLS LAST, l.id ASC;
+        ORDER BY l.net_utc DESC NULLS LAST, l.id DESC;
     """
     with get_conn() as conn:
         with conn.cursor() as cur:
@@ -389,6 +399,8 @@ def analytics_by_location() -> dict[str, Any]:
         SELECT
             COALESCE(l.location_name, 'Unknown Location') AS location_name,
             COALESCE(l.pad_name, 'Unknown Pad') AS pad_name,
+            MAX(l.latitude) AS latitude,
+            MAX(l.longitude) AS longitude,
             COUNT(l.id) AS launches_count,
             COUNT(w.id) AS weather_records_count,
             ROUND(AVG(w.temperature_2m)::numeric, 2) AS avg_temperature_c,
@@ -406,6 +418,81 @@ def analytics_by_location() -> dict[str, Any]:
             rows = cur.fetchall()
 
     return {"count": len(rows), "items": rows}
+
+
+@app.get("/api/v1/analytics/reasons-breakdown")
+def analytics_reasons_breakdown() -> dict[str, Any]:
+    query = """
+        SELECT
+            COALESCE(NULLIF(TRIM(reason_category), ''), 'unknown') AS category,
+            COUNT(*) AS count
+        FROM launches
+        GROUP BY COALESCE(NULLIF(TRIM(reason_category), ''), 'unknown')
+        ORDER BY count DESC, category ASC;
+    """
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(query)
+            rows = cur.fetchall()
+
+    total = sum(int(r["count"]) for r in rows)
+    categories: list[dict[str, Any]] = []
+    weather_count = 0
+    non_weather_known_count = 0
+    unknown_or_other_count = 0
+
+    for r in rows:
+        cnt = int(r["count"])
+        cat = str(r["category"])
+        pct = round((cnt / total) * 100.0, 1) if total > 0 else 0.0
+        categories.append({"category": cat, "count": cnt, "percentage": pct})
+
+        if cat == "weather":
+            weather_count += cnt
+        elif cat in {"technical", "range_or_payload", "other_known"}:
+            non_weather_known_count += cnt
+        else:
+            unknown_or_other_count += cnt
+
+    return {
+        "total_launches": total,
+        "high_level_summary": {
+            "weather_count": weather_count,
+            "weather_percentage": round((weather_count / total) * 100.0, 1) if total > 0 else 0.0,
+            "other_known_count": non_weather_known_count,
+            "other_known_percentage": round((non_weather_known_count / total) * 100.0, 1) if total > 0 else 0.0,
+            "unknown_or_scheduled_count": unknown_or_other_count,
+            "unknown_or_scheduled_percentage": round((unknown_or_other_count / total) * 100.0, 1) if total > 0 else 0.0,
+        },
+        "categories": categories,
+    }
+
+
+@app.get("/api/v1/analytics/orbits-breakdown")
+def analytics_orbits_breakdown() -> dict[str, Any]:
+    query = """
+        SELECT
+            COALESCE(NULLIF(TRIM(orbit_name), ''), 'Low Earth Orbit (LEO)') AS orbit_name,
+            COUNT(*) AS count
+        FROM launches
+        GROUP BY COALESCE(NULLIF(TRIM(orbit_name), ''), 'Low Earth Orbit (LEO)')
+        ORDER BY count DESC, orbit_name ASC;
+    """
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(query)
+            rows = cur.fetchall()
+
+    total = sum(int(r["count"]) for r in rows)
+    items = [
+        {
+            "orbit_name": str(r["orbit_name"]),
+            "count": int(r["count"]),
+            "percentage": round((int(r["count"]) / total) * 100.0, 1) if total > 0 else 0.0,
+        }
+        for r in rows
+    ]
+    return {"total_launches": total, "items": items}
 
 
 @app.get("/api/v1/admin/etl/runs")
@@ -433,6 +520,9 @@ def trigger_etl_run(
     launch_limit: int = Query(default=3, ge=1, le=20),
     _admin: dict[str, Any] = Depends(require_admin),
 ) -> dict[str, Any]:
+    import subprocess
+    import sys
+
     env = os.environ.copy()
     env["ETL_RUN_ONCE"] = "true"
     env["ETL_LAUNCH_LIMIT"] = str(launch_limit)
