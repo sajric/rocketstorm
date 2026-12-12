@@ -1,9 +1,9 @@
 ﻿<!DOCTYPE html>
-<html lang="bs">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>RocketStorm — Lansiranja i Vrijeme na Rampi</title>
+  <title>RocketStorm - Launches and Launch Pad Weather</title>
   <style>
     body { font-family: system-ui, -apple-system, sans-serif; margin: 0; background: #0f172a; color: #e2e8f0; }
     header { background: #1e293b; padding: 16px 24px; border-bottom: 1px solid #334155; display: flex; justify-content: space-between; align-items: center; }
@@ -24,50 +24,76 @@
     button:hover { background: #0369a1; }
     .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
     .muted { color: #94a3b8; font-size: 0.85rem; }
+    .language-selector { position: relative; display: inline-block; margin-left: 12px; }
+    .language-button { display: inline-flex; align-items: center; gap: 6px; padding: 6px 8px; }
+    .language-button svg { width: 14px; height: 14px; }
+    .language-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 10; min-width: 150px; padding: 4px; border: 1px solid #475569; border-radius: 6px; background: #0f172a; }
+    .language-menu[hidden] { display: none; }
+    .language-option { display: block; width: 100%; padding: 7px 8px; border: 0; border-radius: 4px; background: transparent; color: #f8fafc; text-align: left; font-weight: 600; }
+    .language-option:hover { background: #1e293b; }
+    .language-option.active { background: #334155; }
   </style>
 </head>
 <body>
   <header>
     <div>
-      <strong>RocketStorm</strong> <span class="muted">— Analitika lansiranja i vremena na lansirnoj rampi</span>
+      <strong>RocketStorm</strong> <span class="muted" data-i18n="headerSubtitle">- Launch analytics and launch pad weather</span>
     </div>
-    <div id="healthStatus" class="muted">Provjera API-ja...</div>
+    <div>
+      <div id="languageSelector" class="language-selector" aria-label="Language">
+        <button id="languageButton" type="button" class="language-button" aria-haspopup="menu" aria-expanded="false" onclick="toggleLanguageMenu()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"></circle>
+            <path d="M3 12h18M12 3c2.2 2.5 3.3 5.5 3.3 9S14.2 18.5 12 21c-2.2-2.5-3.3-5.5-3.3-9S9.8 5.5 12 3z"></path>
+          </svg>
+          <span id="activeLanguageCode">EN</span>
+        </button>
+        <div id="languageMenu" class="language-menu" role="menu" hidden>
+          <button type="button" class="language-option" role="menuitem" data-lang="en" onclick="setLanguage('en')">English (EN)</button>
+          <button type="button" class="language-option" role="menuitem" data-lang="bs" onclick="setLanguage('bs')">Bosanski (BS)</button>
+          <button type="button" class="language-option" role="menuitem" data-lang="ca" onclick="setLanguage('ca')">Català (CA)</button>
+          <button type="button" class="language-option" role="menuitem" data-lang="es" onclick="setLanguage('es')">Español (ES)</button>
+          <button type="button" class="language-option" role="menuitem" data-lang="it" onclick="setLanguage('it')">Italiano (IT)</button>
+        </div>
+      </div>
+      <div id="healthStatus" class="muted" data-i18n="healthChecking">Checking API...</div>
+    </div>
   </header>
 
   <div class="container">
     <div class="grid" id="summaryCards"></div>
 
-    <h2>Lansiranja i procjena rizika od vjetra</h2>
+    <h2 data-i18n="launchesHeading">Launches and wind risk assessment</h2>
     <div class="row">
-      <input id="locationFilter" placeholder="Filtriraj po lokaciji (npr. CA, Guiana)..." />
-      <button onclick="loadDashboard()">Osvježi podatke</button>
+      <input id="locationFilter" data-i18n-placeholder="locationPlaceholder" placeholder="Filter by location (e.g. CA, Guiana)..." />
+      <button onclick="loadDashboard()" data-i18n="refresh">Refresh data</button>
       <span id="lastSynced" class="muted"></span>
     </div>
     <table>
       <thead>
         <tr>
-          <th>Lansiranje</th>
-          <th>NET (UTC)</th>
-          <th>Lokacija</th>
-          <th>Temp (°C)</th>
-          <th>Vjetar / Udari (km/h)</th>
-          <th>Rizik</th>
+          <th data-i18n="launch">Launch</th>
+          <th data-i18n="netUtc">NET (UTC)</th>
+          <th data-i18n="location">Location</th>
+          <th data-i18n="temperature">Temp (°C)</th>
+          <th data-i18n="windGust">Wind / Gust (km/h)</th>
+          <th data-i18n="risk">Risk</th>
         </tr>
       </thead>
       <tbody id="launchesBody"></tbody>
     </table>
 
-    <h2>Admin panel (JWT prijava i ETL pregled)</h2>
+    <h2 data-i18n="adminHeading">Admin panel (JWT login and ETL overview)</h2>
     <div class="card">
       <div class="row">
-        <input id="authUser" placeholder="Korisničko ime" value="admin" />
-        <input id="authPass" type="password" placeholder="Lozinka" value="admin123" />
-        <button onclick="loginUser()">Prijava</button>
-        <button onclick="registerAdmin()">Registruj admina</button>
-        <button onclick="loadEtlRuns()">Učitaj ETL logove</button>
-        <button onclick="triggerEtl()">Pokreni ETL ciklus</button>
+        <input id="authUser" data-i18n-placeholder="usernamePlaceholder" placeholder="Username" value="admin" />
+        <input id="authPass" type="password" data-i18n-placeholder="passwordPlaceholder" placeholder="Password" value="admin123" />
+        <button onclick="loginUser()" data-i18n="login">Login</button>
+        <button onclick="registerAdmin()" data-i18n="registerAdmin">Register admin</button>
+        <button onclick="loadEtlRuns()" data-i18n="loadEtl">Load ETL logs</button>
+        <button onclick="triggerEtl()" data-i18n="triggerEtl">Run ETL cycle</button>
       </div>
-      <div id="authInfo" class="muted">Nisi prijavljena. Za /admin/etl/* rute potreban je JWT token sa rolom admin.</div>
+      <div id="authInfo" class="muted" data-i18n="authRequired">Not logged in. A JWT token with the admin role is required for /admin/etl/* routes.</div>
       <pre id="adminOutput" class="muted" style="white-space: pre-wrap; margin-top: 10px;"></pre>
     </div>
   </div>
@@ -75,16 +101,303 @@
   <script>
     const API_BASE = "http://localhost:8000";
     let jwtToken = null;
+    let dashboardData = null;
+    let healthState = { type: "checking" };
+    let authInfoState = null;
+
+    const translations = {
+      en: {
+        headerSubtitle: "- Launch analytics and launch pad weather",
+        healthChecking: "Checking API...",
+        launchesHeading: "Launches and wind risk assessment",
+        locationPlaceholder: "Filter by location (e.g. CA, Guiana)...",
+        refresh: "Refresh data",
+        launch: "Launch",
+        netUtc: "NET (UTC)",
+        location: "Location",
+        temperature: "Temp (°C)",
+        windGust: "Wind / Gust (km/h)",
+        risk: "Risk",
+        adminHeading: "Admin panel (JWT login and ETL overview)",
+        usernamePlaceholder: "Username",
+        passwordPlaceholder: "Password",
+        login: "Login",
+        registerAdmin: "Register admin",
+        loadEtl: "Load ETL logs",
+        triggerEtl: "Run ETL cycle",
+        authRequired: "Not logged in. A JWT token with the admin role is required for /admin/etl/* routes.",
+        pageTitle: "RocketStorm - Launches and Launch Pad Weather",
+        healthApiDb: "API: {status} | DB: {database}",
+        healthDegraded: "API degraded ({status})",
+        healthUnavailable: "API unavailable (cached view if available)",
+        lastSynced: "Last synced: {timestamp}",
+        totalLaunches: "Total launches",
+        launchesWithWeather: "With weather data",
+        averageWind: "Average wind",
+        maxWindGust: "Max wind gust",
+        noWeatherData: "No data",
+        riskLow: "low",
+        riskModerate: "moderate",
+        riskHigh: "high",
+        riskUnknown: "unknown",
+        authRegistered: "Registered and logged in as {username} ({role}).",
+        authLoggedIn: "Logged in as {username} ({role}).",
+        authLoginRequired: "Log in or register an admin user first.",
+        languageLabel: "Language"
+      },
+      bs: {
+        headerSubtitle: "- Analitika lansiranja i vremena na lansirnoj rampi",
+        healthChecking: "Provjera API-ja...",
+        launchesHeading: "Lansiranja i procjena rizika od vjetra",
+        locationPlaceholder: "Filtriraj po lokaciji (npr. CA, Guiana)...",
+        refresh: "Osvježi podatke",
+        launch: "Lansiranje",
+        netUtc: "NET (UTC)",
+        location: "Lokacija",
+        temperature: "Temp (°C)",
+        windGust: "Vjetar / Udari (km/h)",
+        risk: "Rizik",
+        adminHeading: "Admin panel (JWT prijava i ETL pregled)",
+        usernamePlaceholder: "Korisničko ime",
+        passwordPlaceholder: "Lozinka",
+        login: "Prijava",
+        registerAdmin: "Registruj admina",
+        loadEtl: "Učitaj ETL logove",
+        triggerEtl: "Pokreni ETL ciklus",
+        authRequired: "Niste prijavljeni. Za /admin/etl/* rute potreban je JWT token sa rolom admin.",
+        pageTitle: "RocketStorm - Lansiranja i Vrijeme na Rampi",
+        healthApiDb: "API: {status} | DB: {database}",
+        healthDegraded: "API degradiran ({status})",
+        healthUnavailable: "API nedostupan (keširani prikaz ako postoji)",
+        lastSynced: "Zadnja sinhronizacija: {timestamp}",
+        totalLaunches: "Ukupno lansiranja",
+        launchesWithWeather: "Sa vremenskim podacima",
+        averageWind: "Prosječan vjetar",
+        maxWindGust: "Maks. udar vjetra",
+        noWeatherData: "Nema podatka",
+        riskLow: "nizak",
+        riskModerate: "umjeren",
+        riskHigh: "visok",
+        riskUnknown: "nepoznat",
+        authRegistered: "Registrovan i prijavljen kao {username} ({role}).",
+        authLoggedIn: "Prijavljen kao {username} ({role}).",
+        authLoginRequired: "Prvo se prijavi ili registruj admin korisnika.",
+        languageLabel: "Jezik"
+      },
+      ca: {
+        headerSubtitle: "- Analítica de llanaments i meteorologia de la plataforma",
+        healthChecking: "Comprovant l'API...",
+        launchesHeading: "Llanaments i avaluació del risc per vent",
+        locationPlaceholder: "Filtra per ubicació (p. ex. CA, Guiana)...",
+        refresh: "Actualitza les dades",
+        launch: "Llanament",
+        netUtc: "NET (UTC)",
+        location: "Ubicació",
+        temperature: "Temp (°C)",
+        windGust: "Vent / Ratxes (km/h)",
+        risk: "Risc",
+        adminHeading: "Panell d'administració (inici de sessió JWT i resum ETL)",
+        usernamePlaceholder: "Nom d'usuari",
+        passwordPlaceholder: "Contrasenya",
+        login: "Inicia la sessió",
+        registerAdmin: "Registra l'administrador",
+        loadEtl: "Carrega els registres ETL",
+        triggerEtl: "Executa el cicle ETL",
+        authRequired: "No has iniciat la sessió. Cal un token JWT amb el rol d'administrador per a les rutes /admin/etl/*.",
+        pageTitle: "RocketStorm - Llanaments i meteorologia de la plataforma",
+        healthApiDb: "API: {status} | DB: {database}",
+        healthDegraded: "API degradada ({status})",
+        healthUnavailable: "API no disponible (vista emmagatzemada si està disponible)",
+        lastSynced: "Última sincronització: {timestamp}",
+        totalLaunches: "Llanaments totals",
+        launchesWithWeather: "Amb dades meteorològiques",
+        averageWind: "Vent mitjà",
+        maxWindGust: "Ratxa màxima",
+        noWeatherData: "Sense dades",
+        riskLow: "baix",
+        riskModerate: "moderat",
+        riskHigh: "alt",
+        riskUnknown: "desconegut",
+        authRegistered: "Registrat i amb sessió iniciada com a {username} ({role}).",
+        authLoggedIn: "Sessió iniciada com a {username} ({role}).",
+        authLoginRequired: "Inicia la sessió o registra primer un usuari administrador.",
+        languageLabel: "Idioma"
+      },
+      es: {
+        headerSubtitle: "- Analítica de lanzamientos y clima de la plataforma",
+        healthChecking: "Comprobando la API...",
+        launchesHeading: "Lanzamientos y evaluación del riesgo por viento",
+        locationPlaceholder: "Filtrar por ubicación (p. ej. CA, Guiana)...",
+        refresh: "Actualizar datos",
+        launch: "Lanzamiento",
+        netUtc: "NET (UTC)",
+        location: "Ubicación",
+        temperature: "Temp (°C)",
+        windGust: "Viento / Rachas (km/h)",
+        risk: "Riesgo",
+        adminHeading: "Panel de administración (inicio de sesión JWT y resumen ETL)",
+        usernamePlaceholder: "Usuario",
+        passwordPlaceholder: "Contraseña",
+        login: "Iniciar sesión",
+        registerAdmin: "Registrar administrador",
+        loadEtl: "Cargar registros ETL",
+        triggerEtl: "Ejecutar ciclo ETL",
+        authRequired: "No has iniciado sesión. Se necesita un token JWT con rol de administrador para las rutas /admin/etl/*.",
+        pageTitle: "RocketStorm - Lanzamientos y clima de la plataforma",
+        healthApiDb: "API: {status} | DB: {database}",
+        healthDegraded: "API degradada ({status})",
+        healthUnavailable: "API no disponible (vista en caché si existe)",
+        lastSynced: "Última sincronización: {timestamp}",
+        totalLaunches: "Lanzamientos totales",
+        launchesWithWeather: "Con datos meteorológicos",
+        averageWind: "Viento promedio",
+        maxWindGust: "Racha máxima",
+        noWeatherData: "Sin datos",
+        riskLow: "bajo",
+        riskModerate: "moderado",
+        riskHigh: "alto",
+        riskUnknown: "desconocido",
+        authRegistered: "Registrado y con sesion iniciada como {username} ({role}).",
+        authLoggedIn: "Sesion iniciada como {username} ({role}).",
+        authLoginRequired: "Inicia sesion o registra primero un usuario administrador.",
+        languageLabel: "Idioma"
+      },
+      it: {
+        headerSubtitle: "- Analisi dei lanci e meteo della piattaforma",
+        healthChecking: "Controllo API...",
+        launchesHeading: "Lanci e valutazione del rischio vento",
+        locationPlaceholder: "Filtra per località (es. CA, Guiana)...",
+        refresh: "Aggiorna dati",
+        launch: "Lancio",
+        netUtc: "NET (UTC)",
+        location: "Località",
+        temperature: "Temp (°C)",
+        windGust: "Vento / Raffiche (km/h)",
+        risk: "Rischio",
+        adminHeading: "Pannello amministratore (accesso JWT e panoramica ETL)",
+        usernamePlaceholder: "Nome utente",
+        passwordPlaceholder: "Password",
+        login: "Accedi",
+        registerAdmin: "Registra amministratore",
+        loadEtl: "Carica registri ETL",
+        triggerEtl: "Avvia ciclo ETL",
+        authRequired: "Accesso non effettuato. Per le route /admin/etl/* è necessario un token JWT con ruolo amministratore.",
+        pageTitle: "RocketStorm - Lanci e meteo della piattaforma",
+        healthApiDb: "API: {status} | DB: {database}",
+        healthDegraded: "API degradata ({status})",
+        healthUnavailable: "API non disponibile (vista in cache se disponibile)",
+        lastSynced: "Ultima sincronizzazione: {timestamp}",
+        totalLaunches: "Lanci totali",
+        launchesWithWeather: "Con dati meteo",
+        averageWind: "Vento medio",
+        maxWindGust: "Raffica massima",
+        noWeatherData: "Nessun dato",
+        riskLow: "basso",
+        riskModerate: "moderato",
+        riskHigh: "alto",
+        riskUnknown: "sconosciuto",
+        authRegistered: "Registrato e autenticato come {username} ({role}).",
+        authLoggedIn: "Autenticato come {username} ({role}).",
+        authLoginRequired: "Accedi o registra prima un utente amministratore.",
+        languageLabel: "Lingua"
+      }
+    };
+
+    let currentLanguage = "en";
+    try {
+      const savedLanguage = localStorage.getItem("rocketstorm-language");
+      if (savedLanguage && translations[savedLanguage]) currentLanguage = savedLanguage;
+    } catch {}
+
+    function t(key, params = {}) {
+      let text = translations[currentLanguage][key] ?? translations.en[key] ?? key;
+      Object.entries(params).forEach(([name, value]) => {
+        text = text.replaceAll(`{${name}}`, String(value));
+      });
+      return text;
+    }
+
+    function setLanguage(language) {
+      if (!translations[language]) return;
+      currentLanguage = language;
+      try {
+        localStorage.setItem("rocketstorm-language", language);
+      } catch {}
+      applyTranslations();
+      closeLanguageMenu();
+    }
+
+    function toggleLanguageMenu() {
+      const menu = document.getElementById("languageMenu");
+      const button = document.getElementById("languageButton");
+      const isOpen = !menu.hidden;
+      menu.hidden = isOpen;
+      button.setAttribute("aria-expanded", isOpen ? "false" : "true");
+    }
+
+    function closeLanguageMenu() {
+      const menu = document.getElementById("languageMenu");
+      const button = document.getElementById("languageButton");
+      menu.hidden = true;
+      button.setAttribute("aria-expanded", "false");
+    }
+
+    function applyTranslations() {
+      document.documentElement.lang = currentLanguage;
+      document.title = t("pageTitle");
+      document.querySelectorAll("[data-i18n]").forEach(el => {
+        el.textContent = t(el.dataset.i18n);
+      });
+      document.querySelectorAll("[data-i18n-placeholder]").forEach(el => {
+        el.placeholder = t(el.dataset.i18nPlaceholder);
+      });
+      document.getElementById("languageSelector").setAttribute("aria-label", t("languageLabel"));
+      document.getElementById("activeLanguageCode").textContent = currentLanguage.toUpperCase();
+      document.querySelectorAll("[data-lang]").forEach(el => {
+        const active = el.dataset.lang === currentLanguage;
+        el.classList.toggle("active", active);
+        if (active) {
+          el.setAttribute("aria-current", "true");
+        } else {
+          el.removeAttribute("aria-current");
+        }
+      });
+
+      if (healthState.type === "ok") {
+        document.getElementById("healthStatus").textContent =
+          t("healthApiDb", { status: healthState.status, database: healthState.database });
+      } else if (healthState.type === "degraded") {
+        document.getElementById("healthStatus").textContent =
+          t("healthDegraded", { status: healthState.statusCode });
+      } else if (healthState.type === "unavailable") {
+        document.getElementById("healthStatus").textContent = t("healthUnavailable");
+      } else {
+        document.getElementById("healthStatus").textContent = t("healthChecking");
+      }
+
+      if (authInfoState) {
+        document.getElementById("authInfo").textContent = t(authInfoState.key, authInfoState.params);
+      } else {
+        document.getElementById("authInfo").textContent = t("authRequired");
+      }
+
+      renderDashboard();
+    }
 
     async function checkHealth() {
       const el = document.getElementById("healthStatus");
       try {
         const r = await fetch(`${API_BASE}/health`);
         const d = await r.json();
-        el.textContent = r.ok ? `API: ${d.status} | DB: ${d.database}` : `API degradiran (${r.status})`;
+        if (r.ok) {
+          healthState = { type: "ok", status: d.status, database: d.database };
+        } else {
+          healthState = { type: "degraded", statusCode: r.status };
+        }
       } catch {
-        el.textContent = "API nedostupan (keširani prikaz ako postoji)";
+        healthState = { type: "unavailable" };
       }
+      applyTranslations();
     }
 
     async function loadDashboard() {
@@ -101,15 +414,20 @@
       const sum = await sumRes.json();
       const risk = await riskRes.json();
       const launches = await launchesRes.json();
+      dashboardData = { sum, risk, launches };
+      renderDashboard();
+    }
 
+    function renderDashboard() {
+      if (!dashboardData) return;
+      const { sum, risk, launches } = dashboardData;
       document.getElementById("lastSynced").textContent =
-        launches.last_synced_at ? `Zadnja sinhronizacija: ${launches.last_synced_at}` : "";
-
+        launches.last_synced_at ? t("lastSynced", { timestamp: launches.last_synced_at }) : "";
       document.getElementById("summaryCards").innerHTML = `
-        <div class="card"><div class="muted">Ukupno lansiranja</div><div class="val">${sum.total_launches ?? 0}</div></div>
-        <div class="card"><div class="muted">Sa vremenskim podacima</div><div class="val">${sum.launches_with_weather ?? 0}</div></div>
-        <div class="card"><div class="muted">Prosječan vjetar</div><div class="val">${sum.avg_wind_speed_kmh ?? "-"} km/h</div></div>
-        <div class="card"><div class="muted">Maks. udar vjetra</div><div class="val">${sum.max_wind_gusts_kmh ?? "-"} km/h</div></div>
+        <div class="card"><div class="muted">${t("totalLaunches")}</div><div class="val">${sum.total_launches ?? 0}</div></div>
+        <div class="card"><div class="muted">${t("launchesWithWeather")}</div><div class="val">${sum.launches_with_weather ?? 0}</div></div>
+        <div class="card"><div class="muted">${t("averageWind")}</div><div class="val">${sum.avg_wind_speed_kmh ?? "-"} km/h</div></div>
+        <div class="card"><div class="muted">${t("maxWindGust")}</div><div class="val">${sum.max_wind_gusts_kmh ?? "-"} km/h</div></div>
       `;
 
       const riskById = new Map((risk.items || []).map(x => [x.launch_id, x]));
@@ -118,7 +436,10 @@
         const rk = riskById.get(item.id) || { risk_level: "unknown", reasons: [] };
         const windTxt = (item.wind_speed_10m != null || item.wind_gusts_10m != null)
           ? `${item.wind_speed_10m ?? "-"} / ${item.wind_gusts_10m ?? "-"}`
-          : "Nema podatka";
+          : t("noWeatherData");
+        const riskLevel = ["low", "moderate", "high", "unknown"].includes(rk.risk_level)
+          ? t(`risk${rk.risk_level.charAt(0).toUpperCase()}${rk.risk_level.slice(1)}`)
+          : rk.risk_level;
         return `
           <tr>
             <td><strong>${item.name}</strong></td>
@@ -126,7 +447,7 @@
             <td>${item.location_name ?? "-"}</td>
             <td>${item.temperature_2m ?? "-"}</td>
             <td>${windTxt}</td>
-            <td><span class="badge ${rk.risk_level}" title="${(rk.reasons || []).join(" ")}">${rk.risk_level}</span></td>
+            <td><span class="badge ${rk.risk_level}" title="${(rk.reasons || []).join(" ")}">${riskLevel}</span></td>
           </tr>
         `;
       }).join("");
@@ -143,7 +464,11 @@
       const d = await r.json();
       if (r.ok && d.access_token) {
         jwtToken = d.access_token;
-        document.getElementById("authInfo").textContent = `Registrovan i prijavljen kao ${d.user.username} (${d.user.role}).`;
+        authInfoState = {
+          key: "authRegistered",
+          params: { username: d.user.username, role: d.user.role }
+        };
+        applyTranslations();
       } else {
         document.getElementById("adminOutput").textContent = JSON.stringify(d, null, 2);
       }
@@ -160,7 +485,11 @@
       const d = await r.json();
       if (r.ok && d.access_token) {
         jwtToken = d.access_token;
-        document.getElementById("authInfo").textContent = `Prijavljen kao ${d.user.username} (${d.user.role}).`;
+        authInfoState = {
+          key: "authLoggedIn",
+          params: { username: d.user.username, role: d.user.role }
+        };
+        applyTranslations();
       } else {
         document.getElementById("adminOutput").textContent = JSON.stringify(d, null, 2);
       }
@@ -168,7 +497,7 @@
 
     async function loadEtlRuns() {
       if (!jwtToken) {
-        document.getElementById("adminOutput").textContent = "Prvo se prijavi ili registruj admin korisnika.";
+        document.getElementById("adminOutput").textContent = t("authLoginRequired");
         return;
       }
       const r = await fetch(`${API_BASE}/api/v1/admin/etl/runs`, {
@@ -180,7 +509,7 @@
 
     async function triggerEtl() {
       if (!jwtToken) {
-        document.getElementById("adminOutput").textContent = "Prvo se prijavi ili registruj admin korisnika.";
+        document.getElementById("adminOutput").textContent = t("authLoginRequired");
         return;
       }
       const r = await fetch(`${API_BASE}/api/v1/admin/etl/run?launch_limit=3`, {
@@ -191,6 +520,13 @@
       document.getElementById("adminOutput").textContent = JSON.stringify(d, null, 2);
     }
 
+    document.addEventListener("click", event => {
+      if (!document.getElementById("languageSelector").contains(event.target)) {
+        closeLanguageMenu();
+      }
+    });
+
+    applyTranslations();
     loadDashboard();
   </script>
 </body>
