@@ -1,0 +1,17 @@
+services:
+  db:
+    command: ["postgres", "-c", "hba_file=/etc/rocket.hba"]
+    volumes:
+      - ./db/cluster.hba:/etc/rocket.hba:ro
+  api:
+    environment:
+      REPLICA_HOST: replica
+      REPLICATION_PASSWORD: isolated-replica-test
+  replica:
+    extends:
+      file: docker-compose.yml
+      service: replica
+    environment:
+      REPLICATION_PASSWORD: isolated-replica-test
+      PGUSER: tester
+      PGDATABASE: tester

@@ -10,7 +10,7 @@ from starlette.exceptions import HTTPException as StarletteError
 from starlette.concurrency import run_in_threadpool
 from psycopg_pool import PoolTimeout
 
-from database import get_conn
+from database import get_conn, analytics_conn, reader
 
 
 def record(event):
@@ -83,8 +83,20 @@ def health():
     try:
         with get_conn() as db:
             stats = sources(db)
-        return {"database":"reachable", "sources":stats, "service":"rocketstorm-api",
-                "status":"degraded" if any(v["latest"] in (None,"failed","partial") for v in stats.values()) else "ok"}
+            replica = {"status": "disabled"}
+            if reader:
+                row = db.execute("""SELECT state AS status,
+                    pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn)::bigint AS lag_bytes
+                    FROM pg_stat_replication WHERE application_name='rocket_replica'
+                    AND usename='rocket_stream' LIMIT 1""").fetchone()
+                replica = row or {"status":"offline"}
+        if replica["status"] == "streaming":
+            with analytics_conn() as conn:
+                if not conn.execute("SELECT pg_is_in_recovery() AS standby").fetchone()["standby"]:
+                    replica["status"] = "unavailable"
+        degraded = replica["status"] not in ("streaming","disabled")
+        return {"database":"reachable", "replica":replica, "sources":stats, "service":"rocketstorm-api",
+                "status":"degraded" if degraded or any(v["latest"] in (None,"failed","partial") for v in stats.values()) else "ok"}
     except (psycopg.Error, PoolTimeout):
         raise HTTPException(503, "Database unavailable.")
 

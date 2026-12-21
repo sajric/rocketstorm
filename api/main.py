@@ -6,7 +6,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, FastAPI, Depends, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
 from accounts import current, admin, router
-from database import get_conn, startup, pool
+from database import analytics_conn, startup, pool, reader
 import monitor
 import examples
 import jobs
@@ -16,6 +16,8 @@ import jobs
 async def lifespan(app):
     startup()
     yield
+    if reader:
+        reader.close()
     pool.close()
 
 
@@ -149,7 +151,7 @@ def list_launches(
         LIMIT %s OFFSET %s;
     """
 
-    with get_conn() as conn:
+    with analytics_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(filters.sql + query, (*filters.args, *params))
             rows = cur.fetchall()
@@ -196,7 +198,7 @@ def get_launch(launch_id: int) -> dict[str, Any]:
         LEFT JOIN launch_weather w ON w.launch_id = l.id AND w.hour_utc = date_trunc('hour', l.net_utc)
         WHERE l.id = %s;
     """
-    with get_conn() as conn:
+    with analytics_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(query, (launch_id,))
             row = cur.fetchone()
@@ -224,7 +226,7 @@ def analytics_weather_summary(filters: Filters = Depends()) -> dict[str, Any]:
         FROM launches l
         LEFT JOIN launch_weather w ON w.launch_id = l.id AND w.hour_utc = date_trunc('hour', l.net_utc);
     """
-    with get_conn() as conn:
+    with analytics_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(filters.sql + query, filters.args)
             summary = cur.fetchone()
@@ -247,7 +249,7 @@ def analytics_wind_risk(filters: Filters = Depends()) -> dict[str, Any]:
         LEFT JOIN launch_weather w ON w.launch_id = l.id AND w.hour_utc = date_trunc('hour', l.net_utc)
         ORDER BY l.net_utc DESC NULLS LAST, l.id DESC;
     """
-    with get_conn() as conn:
+    with analytics_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(filters.sql + query, filters.args)
             rows = cur.fetchall()
@@ -282,7 +284,7 @@ def analytics_by_location(filters: Filters = Depends()) -> dict[str, Any]:
         GROUP BY COALESCE(l.location_name, 'Unknown Location'), COALESCE(l.pad_name, 'Unknown Pad')
         ORDER BY launches_count DESC, location_name ASC;
     """
-    with get_conn() as conn:
+    with analytics_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(filters.sql + query, filters.args)
             rows = cur.fetchall()
@@ -300,7 +302,7 @@ def analytics_reasons_breakdown(filters: Filters = Depends()) -> dict[str, Any]:
         GROUP BY COALESCE(NULLIF(TRIM(reason_category), ''), 'unknown')
         ORDER BY count DESC, category ASC;
     """
-    with get_conn() as conn:
+    with analytics_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(filters.sql + query, filters.args)
             rows = cur.fetchall()
@@ -349,7 +351,7 @@ def analytics_orbits_breakdown(filters: Filters = Depends()) -> dict[str, Any]:
         GROUP BY COALESCE(NULLIF(TRIM(orbit_name), ''), 'Unknown')
         ORDER BY count DESC, orbit_name ASC;
     """
-    with get_conn() as conn:
+    with analytics_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(filters.sql + query, filters.args)
             rows = cur.fetchall()
@@ -370,7 +372,7 @@ def analytics_orbits_breakdown(filters: Filters = Depends()) -> dict[str, Any]:
 @analytics.get("/api/v1/analytics/trends")
 def trends(filters: Filters = Depends()):
     """UTC months with launch counts, missing weather samples and mean 10 m wind in km/h."""
-    with get_conn() as db:
+    with analytics_conn() as db:
         rows = db.execute(filters.sql + """
             SELECT to_char(l.net_utc,'YYYY-MM') AS month, count(*) AS launches,
                    count(*)-count(w.wind_speed_10m) AS missing_wind,

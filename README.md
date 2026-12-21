@@ -1,4 +1,4 @@
-﻿# RocketStorm · Phase 4
+﻿# RocketStorm · Phase 5
 
 RocketStorm connects a launch and weather dashboard with a browser-based spaceflight game. Analytics, administration, profiles and the simulator support English, Bosnian, Catalan, Spanish and Italian.
 
@@ -10,9 +10,9 @@ Use Docker Desktop with Linux containers and Docker Compose v2. In PowerShell fr
 .\start.ps1
 ```
 
-This creates a private .env with generated credentials on first use. For an existing installation keep .env and the database volume together. Never publish secrets. Set UI_ORIGINS for alternate UI origins. DB_POOL defaults to true. Use the same PostgreSQL credentials as the existing database.
+This creates a private .env with generated credentials on first use. On upgrade, the script appends a random REPLICATION_PASSWORD if missing. For an existing installation keep .env and the database volume together. Never publish secrets. Set UI_ORIGINS for alternate UI origins. DB_POOL defaults to true. Use the same PostgreSQL credentials as the existing database.
 
-Open [RocketStorm](http://localhost:8081) or [interactive API docs](http://localhost:8000/docs). The web client expects localhost on port 8000. PostgreSQL uses port 5432. Run `docker compose down` to stop services while retaining the named database volume.
+Open [RocketStorm](http://localhost:8081) or [interactive API docs](http://localhost:8000/docs). The web client expects localhost on port 8000. The primary listens on localhost port 5432. The replica has no published port. Run `docker compose down` to stop services while retaining the named database volume.
 
 This setup is intended for local development. Keep the published ports private and create the first administrator before sharing access.
 
@@ -31,7 +31,17 @@ The flight model, fuel limits and weather thresholds are educational game rules.
 - **web** serves HTML, CSS and JavaScript with Nginx. Rebuild with `docker compose up -d --build --no-deps web` after frontend changes.
 - **api** runs FastAPI and reads PostgreSQL. It handles JWT authentication and can launch the mounted worker script for a manual import.
 - **worker** fetches upcoming launches and up to 365 days of history by default. It matches hourly weather to launch sites and UTC times. Workers share a Launch Library request ledger in PostgreSQL. Avoid overlapping manual and scheduled runs.
-- **db** runs PostgreSQL 16. The initial schema is in [db/init.sql](db/init.sql). Launches use unique external IDs and weather uses a unique launch and hour pair. The other tables store users and ETL runs.
+- **db** is the PostgreSQL 16 primary for writes, authentication, ETL, monitoring and usage logs. The initial schema is in [db/init.sql](db/init.sql). Launches use unique external IDs and weather uses a unique launch and hour pair. The other tables store users and ETL runs.
+
+- **replica** is a PostgreSQL 16 hot standby. On startup it copies the primary with pg_basebackup and then replays write-ahead log (WAL) records asynchronously. The rocket_stream login is restricted to physical replication. The standby uses temporary memory-backed storage and makes a fresh copy on every restart. Allow memory for the database and WAL. Only the primary's named volume persists.
+
+### Verifying replication
+
+Run `Invoke-RestMethod http://localhost:8000/health | Select-Object -ExpandProperty replica` in PowerShell. A connected standby reports streaming and replay lag in bytes. Zero means it had caught up when sampled. A write can briefly precede its appearance in Analytics. Profile and session checks always use the primary.
+
+Run `.\tests\replica.ps1` for the isolated demo. It loads two fixture launches, verifies read-only recovery, stops the replica, inserts a third launch on the primary and checks both dashboard routes. It restarts the standby and checks all three records. The test uses private temporary storage.
+
+When the standby is unavailable at connection checkout, Analytics reads from the primary. Health reports degraded until streaming resumes. An in-flight query interrupted during a disconnect may require a refresh. Both nodes share one Docker host. There is no automatic promotion, independent backup or protection against host failure.
 
 A new dashboard can be empty until the first import commits. Source availability and rate limits affect import duration. Individual weather samples may be missing. If a cycle fails, check the last successful sync and the ETL log. Use `docker compose logs --tail 50 worker api` to investigate.
 
@@ -110,10 +120,10 @@ Invoke-RestMethod "$api/auth/logout" -Method Post -ContentType application/json 
 | Pool, 2–12 connections | 10 | 576 | 9.76 | 21 | 55 | 94 | 0 |
 | Pool, 2–12 connections | 50 | 2411 | 40.69 | 41 | 240 | 3800 | 0 |
 
-Median and p95 use Locust's approximate percentile table.  Each run used the same 430 synthetic launches, 344 matching weather rows and random 0.5–1.5 s client waits. The API checks sessions, queries data and writes a usage event. Creating a database connection at each step was a plausible bottleneck. Reusing connections improved p95 by 82.9% at 50 users. The p99 regression warrants repeated tests and pool wait instrumentation. Local parallel Docker activity and random request mixes limit causal conclusions.
+These measurements predate the standby and use the single-database benchmark configuration. Median and p95 use Locust's approximate percentile table.  Each run used the same 430 synthetic launches, 344 matching weather rows and random 0.5–1.5 s client waits. The API checks sessions, queries data and writes a usage event. Creating a database connection at each step was a plausible bottleneck. Reusing connections improved p95 by 82.9% at 50 users. The p99 regression warrants repeated tests and pool wait instrumentation. Local parallel Docker activity and random request mixes limit causal conclusions.
 
 A separate Phase 4 repeat of the 50-user pooled configuration without concurrent builds completed 2,729 requests in 60 seconds at 45.88 requests/s with no failures. Median, p95 and p99 were 9, 44 and 92 ms. This variability leaves the original tail regression unexplained.
 
 ## Operational limits
 
-PostgreSQL is a single node. Docker separates processes, without database replication or failover. Usage aggregates cover the top 100 routes and accounts over 24 hours. Import quotas use a shared database ledger for Launch Library. Open-Meteo uses bounded batches and pacing. Manual cycles and browser requests also consume provider quota. Avoid repeated triggers. In-flight manual jobs are subprocesses and can be interrupted by a container restart. Account, chart and admin controls support English, Bosnian, Catalan, Spanish and Italian. Source records, diagnostic messages and introductory mission questions can retain their original language. External data storage and release permissions must be checked before public redistribution.
+Usage aggregates cover the top 100 routes and accounts over 24 hours. Import quotas use a shared database ledger for Launch Library. Open-Meteo uses bounded batches and pacing. Manual cycles and browser requests also consume provider quota. Avoid repeated triggers. In-flight manual jobs are subprocesses and can be interrupted by a container restart. Account, chart and admin controls support English, Bosnian, Catalan, Spanish and Italian. Source records, diagnostic messages and introductory mission questions can retain their original language. External data storage and release permissions must be checked before public redistribution.

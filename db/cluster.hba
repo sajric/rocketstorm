@@ -1,0 +1,5 @@
+# Local entrypoint scripts use a Unix socket inside the container.
+local all all trust
+host replication rocket_stream all scram-sha-256
+host all rocket_stream all reject
+host all all all scram-sha-256

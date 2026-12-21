@@ -1,16 +1,18 @@
 ﻿services:
   db:
     image: postgres:16-alpine
+    command: ["postgres", "-c", "hba_file=/etc/rocket.hba"]
     container_name: rocketstorm_db
     env_file:
       - .env
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
+      - ./db/cluster.hba:/etc/rocket.hba:ro
       - pgdata:/var/lib/postgresql/data
       - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-rocketstorm} -d ${POSTGRES_DB:-rocketstorm}"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${POSTGRES_USER:-rocketstorm} -d ${POSTGRES_DB:-rocketstorm}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -18,6 +20,7 @@
   api:
     build: ./api
     environment:
+      REPLICA_HOST: replica
       DB_POOL: ${DB_POOL:-true}
     container_name: rocketstorm_api
     env_file:
@@ -34,6 +37,28 @@
       retries: 12
     ports:
       - "8000:8000"
+
+  replica:
+    image: postgres:16-alpine
+    entrypoint: ["sh", "/opt/standby.sh"]
+    environment:
+      PGDATA: /var/lib/postgresql/data/standby
+      PGUSER: ${POSTGRES_USER:-rocketstorm}
+      PGDATABASE: ${POSTGRES_DB:-rocketstorm}
+      REPLICATION_PASSWORD: ${REPLICATION_PASSWORD:-}
+    tmpfs:
+      - /var/lib/postgresql/data
+    volumes:
+      - ./db/standby.sh:/opt/standby.sh:ro
+      - ./db/cluster.hba:/etc/rocket.hba:ro
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "psql -Atc 'SELECT pg_is_in_recovery() AND EXISTS (SELECT FROM pg_stat_wal_receiver)' | grep -qx t"]
+      interval: 3s
+      timeout: 4s
+      retries: 30
 
   worker:
     build: ./worker
