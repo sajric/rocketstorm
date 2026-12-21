@@ -208,7 +208,10 @@ export function createHangar(onChange) {
       earned = matches() && !wins.has(destination);
       if (earned) wins.add(destination);
       const dialog = $("victory");
-      dialog.querySelector(".prize").textContent = earned ? "★" : "✓";
+      const complete = earned && wins.size === 3;
+      $("graduation").hidden = !complete;
+      dialog.classList.toggle("complete", complete);
+      dialog.querySelector(".prize").textContent = complete ? "\u2605\u2605\u2605" : earned ? "★" : "✓";
       $("arrival").textContent = t(destinations[destination]);
       $("reward").textContent = rewardText();
       $("flightReceipt").textContent = $("craft").textContent;

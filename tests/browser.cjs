@@ -12,10 +12,11 @@ test("Launch Lab challenges, weather, translations and mobile layout", async () 
     await page.goto("http://localhost:8081", { waitUntil: "domcontentloaded" });
     await page.click("#labButton");
     const ship = index => page.locator("#fleet button").nth(index).click();
-    async function fly(stars) {
+    async function fly(stars, complete = false) {
       await page.click("#labLaunch");
       await page.waitForSelector("#victory[open]");
       assert((await page.innerText("#tally")).includes(stars + "/3"));
+      assert.equal(await page.isVisible("#graduation"), complete);
       await page.click("#victory button");
     }
 
@@ -47,7 +48,7 @@ test("Launch Lab challenges, weather, translations and mobile layout", async () 
         await page.fill("#fuel", String(fuel));
         assert.equal(await page.locator("#objectives .met").count(), count);
       }
-      await fly(stars);
+      await fly(stars, stars === 3);
     }
     await fly(3);
     await page.setViewportSize({ width: 375, height: 800 });

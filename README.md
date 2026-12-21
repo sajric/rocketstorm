@@ -1,6 +1,6 @@
-﻿# RocketStorm · Phase 3
+﻿# RocketStorm · Phase 4
 
-RocketStorm connects a launch and weather dashboard with a browser-based spaceflight game. Core analytics and the simulator support English, Bosnian, Catalan, Spanish and Italian. New administration and profile controls use English.
+RocketStorm connects a launch and weather dashboard with a browser-based spaceflight game. Analytics, administration, profiles and the simulator support English, Bosnian, Catalan, Spanish and Italian.
 
 ## Local setup
 
@@ -110,6 +110,8 @@ Invoke-RestMethod "$api/auth/logout" -Method Post -ContentType application/json 
 
 Median and p95 use Locust's approximate percentile table.  Each run used the same 430 synthetic launches, 344 matching weather rows and random 0.5–1.5 s client waits. The API checks sessions, queries data and writes a usage event. Creating a database connection at each step was a plausible bottleneck. Reusing connections improved p95 by 82.9% at 50 users. The p99 regression warrants repeated tests and pool wait instrumentation. Local parallel Docker activity and random request mixes limit causal conclusions.
 
+A separate Phase 4 repeat of the 50-user pooled configuration without concurrent builds completed 2,729 requests in 60 seconds at 45.88 requests/s with no failures. Median, p95 and p99 were 9, 44 and 92 ms. This variability leaves the original tail regression unexplained.
+
 ## Operational limits
 
-PostgreSQL is a single node. Docker separates processes, without database replication or failover. Usage aggregates cover the top 100 routes and accounts over 24 hours. Import quotas use a shared database ledger for Launch Library. Open-Meteo uses bounded batches and pacing. Manual cycles and browser requests also consume provider quota. Avoid repeated triggers. In-flight manual jobs are subprocesses and can be interrupted by a container restart. The UI uses English for new admin and account controls. External data storage and release permissions must be checked before public redistribution.
+PostgreSQL is a single node. Docker separates processes, without database replication or failover. Usage aggregates cover the top 100 routes and accounts over 24 hours. Import quotas use a shared database ledger for Launch Library. Open-Meteo uses bounded batches and pacing. Manual cycles and browser requests also consume provider quota. Avoid repeated triggers. In-flight manual jobs are subprocesses and can be interrupted by a container restart. Account, chart and admin controls support English, Bosnian, Catalan, Spanish and Italian. Source records, diagnostic messages and introductory mission questions can retain their original language. External data storage and release permissions must be checked before public redistribution.
