@@ -4,6 +4,13 @@ import { t, currentLanguage, applyTranslations } from "./i18n.js";
 
 const API_BASE = location.port === "18081" ? "http://localhost:18080" : "http://localhost:8000";
 
+function ui(label, params) {
+  const value = t("ui." + label, params);
+  return value === "ui." + label ? label : value;
+}
+
+let pending = 0;
+let lastLanguage = currentLanguage;
 let dashboardData = null;
 let healthState = { type: "checking" };
 
@@ -15,7 +22,7 @@ const globe = createAnalyticsGlobe(() => {
 function renderTranslatedData() {
   if (healthState.type === "ok") {
     document.getElementById("healthStatus").textContent =
-      t("healthApiDb", { status: healthState.status, database: healthState.database });
+      t("healthApiDb", { status: healthState.status, database: ui(healthState.database) });
   } else if (healthState.type === "degraded") {
     document.getElementById("healthStatus").textContent =
       t("healthDegraded", { status: healthState.statusCode });
@@ -25,6 +32,18 @@ function renderTranslatedData() {
     document.getElementById("healthStatus").textContent = t("healthChecking");
   }
 
+  if (healthState.sources) {
+    const status = Object.entries(healthState.sources).map(([key,v]) =>
+      ui(key) + " / " + ui(v.latest || "unknown")).join("  |  ");
+    $("healthStatus").append(" \u00b7 " + ui("Last import") + " \u00b7 " + status);
+  }
+  if (lastLanguage !== currentLanguage) {
+    lastLanguage = currentLanguage;
+    if (session) $("identity").textContent = session.user.username + " \u00b7 " + ui(session.user.role);
+    if (dashboardData) chart(dashboardData.series);
+    if (panel && session?.user.role === "admin") showPanel().catch(e => $("notice").textContent = ui(e.message));
+    if ($("editAccount").open) $("editorTitle").textContent = ui(editing ? "Edit profile" : "New account");
+  }
   renderDashboard();
 }
 
@@ -34,7 +53,7 @@ async function checkHealth() {
     const r = await fetch(`${API_BASE}/health`, { signal: AbortSignal.timeout(7000) });
     const d = await r.json();
     if (r.ok) {
-      healthState = { type: "ok", status: d.status, database: d.database };
+      healthState = { type: "ok", status: d.status, database: d.database, sources: d.sources };
     } else {
       healthState = { type: "degraded", statusCode: r.status };
     }
@@ -50,7 +69,8 @@ async function fetchJson(url, timeoutMs = 7000) {
   try {
     const path=new URL(url);
     for (const [k,v] of filters) path.searchParams.set(k,v);
-    const response = await authorized(path, { signal: controller.signal });
+    if (!session) path.pathname = path.pathname.replace("/api/v1/", "/api/v1/public/");
+    const response = await (session ? authorized : fetch)(path, { signal: controller.signal });
     if (!response.ok) {
       console.warn(`Request failed (${response.status}): ${url}`);
       return null;
@@ -76,7 +96,7 @@ function summarizeLaunches(rows, lastSyncedAt, partial) {
   return { items, total_count: items.length, last_synced_at: lastSyncedAt, partial };
 }
 
-async function fetchAllLaunches() {
+async function fetchAllLaunches(version) {
   const pageSize = 200;
   const maxPages = 50;
   const items = [];
@@ -84,6 +104,7 @@ async function fetchAllLaunches() {
   let partial = false;
 
   for (let page = 0; page < maxPages; page++) {
+    if (version !== revision) break;
     const offset = page * pageSize;
     const response = await fetchJson(`${API_BASE}/api/v1/launches?limit=${pageSize}&offset=${offset}`);
     if (!response || !Array.isArray(response.items)) {
@@ -117,23 +138,22 @@ function formatTimestamp(value) {
 
 let revision=0;
 async function loadDashboard() {
-  if (!session) return;
   const version=++revision;
   checkHealth();
   const [sum, risk, launches, locations, orbits, series] = await Promise.all([
     fetchJson(`${API_BASE}/api/v1/analytics/weather-summary`),
     fetchJson(`${API_BASE}/api/v1/analytics/wind-risk`),
-    fetchAllLaunches(),
+    fetchAllLaunches(version),
     fetchJson(`${API_BASE}/api/v1/analytics/by-location`),
     fetchJson(`${API_BASE}/api/v1/analytics/orbits-breakdown`),
     fetchJson(API_BASE+"/api/v1/analytics/trends")
   ]);
 
-  if (!session || revision!==version) return;
+  if (revision!==version) return;
   chart(series);
   $("sites").replaceChildren(...(locations?.items??[]).map(r=>new Option(r.location_name,r.location_name)));
-  $("protected").hidden=false;
-  dashboardData = { sum, risk, launches, locations, orbits };
+  $("dashboard").hidden=false;
+  dashboardData = { sum, risk, launches, locations, orbits, series };
   globe.update(dashboardData);
   renderDashboard();
 }
@@ -261,8 +281,9 @@ let filters = new URLSearchParams();
 
 function signOut() {
   session = dashboardData = null;
-  $("protected").hidden = $("signed").hidden = $("adminDesk").hidden = true;
-  $("loginForm").hidden = false;
+  $("dashboard").hidden = $("signed").hidden = $("adminDesk").hidden = true;
+  $("access").hidden = false;
+  $("loginForm").hidden = true;
   $("adminPanel").replaceChildren();
   $("sites").replaceChildren();
   $("editAccount").close();
@@ -270,8 +291,13 @@ function signOut() {
   $("locationFilter").value = "";
   $("globeReset").click();
   filters = new URLSearchParams();
+  role = "";
+  page = 1;
   panel = "";
+  $("trends").replaceChildren();
+  for (const tab of $("adminActions").children) tab.removeAttribute("aria-pressed");
   $("notice").textContent = "";
+  loadDashboard();
 }
 
 async function unpack(response) {
@@ -310,17 +336,31 @@ function action(fn) {
   return async event => {
     event.preventDefault();
     $("notice").textContent = "";
+    pending++;
+    $("busy").hidden = false;
+    $("notice").classList.remove("success");
     try { await fn(event); }
-    catch (error) { $($("editAccount").open ? "editError":"notice").textContent = error.message; }
+    catch (error) { $($("editAccount").open ? "editError":"notice").textContent = ui(error instanceof TypeError ? "Request failed" : error.message); }
+    finally { $("busy").hidden = --pending === 0; }
   };
 }
+
+$("access").onclick = () => {
+  const form = $("loginForm");
+  form.hidden = !form.hidden;
+  $("access").setAttribute("aria-expanded", String(!form.hidden));
+  if (!form.hidden) $("authUser").focus();
+  else form.reset();
+};
 
 $("loginForm").onsubmit = action(async event => {
   const data = await json(event.submitter?.id === "signup" ? "/auth/register" : "/auth/login",
     "POST",{username:$("authUser").value.trim(),password:$("authPass").value},false);
   $("loginForm").reset();
   session = data;
-  $("identity").textContent = data.user.username+ " \u00b7 "+data.user.role;
+  $("access").hidden = true;
+  $("access").setAttribute("aria-expanded", "false");
+  $("identity").textContent = data.user.username+ " \u00b7 "+ui(data.user.role);
   $("loginForm").hidden = true;
   $("signed").hidden = false;
   $("adminDesk").hidden = data.user.role !== "admin";
@@ -336,7 +376,7 @@ $("logout").onclick = action(async () => {
 function editor(user) {
   editing = user;
   $("editError").textContent = "";
-  $("editorTitle").textContent = user ? "Edit profile" : "New account";
+  $("editorTitle").textContent = ui(user ? "Edit profile" : "New account");
   $("editName").value = user?.username || "";
   $("editPass").value = "";
   $("editPass").required = !user;
@@ -350,7 +390,7 @@ function editor(user) {
 $("profile").onclick = () => editor(session.user);
 $("cancelEdit").onclick = () => $("editAccount").close();
 $("deleteUser").onclick = action(async () => {
-  if (!confirm("Deactivate this account and end all its sessions?")) return;
+  if (!confirm(ui("Deactivate this account and end all its sessions?"))) return;
   await json("/users/"+editing.id,"DELETE");
   $("editAccount").close();
   if (editing.id === session.user.id) signOut();
@@ -367,12 +407,14 @@ $("userForm").onsubmit = action(async () => {
     if (session.user.id === editing.id) {
       if (body.password) { signOut(); return; }
       session.user = updated;
-      $("identity").textContent = updated.username+ " \u00b7 "+updated.role;
+      $("identity").textContent = updated.username+ " \u00b7 "+ui(updated.role);
       $("siteQuery").value = updated.preferred_location;
       await applyFilters();
     }
   }
   $("editAccount").close();
+  $("notice").classList.add("success");
+  $("notice").textContent = ui("Saved");
   if (panel) await showPanel();
 });
 
@@ -381,19 +423,19 @@ function table(rows, fields, edit=false) {
   wrap.className = "table-wrap";
   const table = document.createElement("table");
   const heading = table.insertRow();
-  for (const key of fields) heading.append(Object.assign(document.createElement("th"),{textContent:key.replaceAll("_"," ")}));
+  for (const key of fields) heading.append(Object.assign(document.createElement("th"),{textContent:ui(({username:"Username",role:"Role"})[key] || key.replaceAll("_"," "))}));
   for (const row of rows) {
     const tr = table.insertRow();
-    for (const key of fields) tr.insertCell().textContent = row[key] ?? "\u2014";
+    for (const key of fields) tr.insertCell().textContent = row[key] && (["role","latest","status"].includes(key) || (key==="name" && fields.includes("latest"))) ? ui(row[key]) : row[key] ?? "\u2014";
     if (edit) tr.insertCell().append(button("Edit",()=>editor(row)));
   }
-  wrap.append(rows.length ? table : "No records yet.");
+  wrap.append(rows.length ? table : ui("No records yet."));
   return wrap;
 }
 
 function button(label, fn) {
   const b = document.createElement("button");
-  b.textContent = label;
+  b.textContent = ui(label);
   b.onclick = action(fn);
   return b;
 }
@@ -407,25 +449,26 @@ async function showPanel() {
   root.append(bar);
   const paging = count => {
     if (page>1) bar.append(button("Previous",()=>{page--;return showPanel();}));
-    bar.append("Page "+page);
+    bar.append(ui("Page")+" "+page);
     if (count===10) bar.append(button("Next",()=>{page++;return showPanel();}));
   };
   if (panel==="users") {
     const data = await json("/users?limit=10&page="+page+(role?"&role="+role:""));
     bar.append(button("+ Account",()=>editor(null)));
-    for (const value of ["","user","admin"]) bar.append(button((role===value?"\u2713 ":"")+(value||"All"),()=>{
+    for (const value of ["","user","admin"]) bar.append(button((role===value?"\u2713 ":"")+ui(value||"All"),()=>{
       role=value;page=1;return showPanel();
     }));
     paging(data.items.length);
     root.append(table(data.items,["id","username","role","preferred_location","created_at"],true));
   } else if (panel==="runs") {
     const health = await unpack(await fetch(API_BASE+"/health"));
-    for (const key of ["launches","weather"]) bar.append(button((source===key?"\u2713 ":"")+key,()=>{
+    for (const key of ["launches","weather"]) bar.append(button((source===key?"\u2713 ":"")+ui(key),()=>{
       source=key;page=1;return showPanel();
     }));
-    bar.append(button("Run "+source,async ()=>{
+    bar.append(button(ui("Run")+" "+ui(source),async ()=>{
       const run=await json("/etl/"+source+"/run","POST");
-      $("notice").textContent="Queued #"+run.run_id+" - Refresh history to check completion.";
+      $("notice").classList.add("success");
+      $("notice").textContent=ui("Queued #{id}. Refresh history to check progress.", {id:run.run_id});
       page=1;await showPanel();
     }),button("Refresh history",showPanel));
     const data=await json("/etl/"+source+"/history?limit=10&page="+page);
@@ -435,7 +478,7 @@ async function showPanel() {
     root.append(table(data.items,["id","status","started_at","finished_at","fetched","launches_upserted","weather_upserted","error_message"]));
   } else if (panel==="usage") {
     const data=await json("/admin/usage");
-    for (const key of ["routes","users"]) root.append(key==="routes"?"Endpoint":"User ID",
+    for (const key of ["routes","users"]) root.append(ui(key==="routes"?"Endpoint":"User ID"),
       table(data[key],["label","requests","errors","error_percent"]));
   } else if (panel==="raw") {
     const data=await json("/launches?limit=10&offset="+(page-1)*10);
@@ -446,6 +489,7 @@ async function showPanel() {
 }
 $("adminActions").onclick = action(event=>{
   if (!event.target.dataset.panel) return;
+  for (const tab of $("adminActions").children) tab.setAttribute("aria-pressed", String(tab === event.target));
   panel=event.target.dataset.panel;page=1;return showPanel();
 });
 
@@ -460,34 +504,62 @@ $("allDates").onclick=action(()=>{$("period").reset();return applyFilters();});
 function chart(data) {
   const box=$("trends");
   box.replaceChildren();
-  if (!data) { box.textContent="Trend data unavailable"; return; }
+  if (!data) { box.textContent=ui("Trend data unavailable"); return; }
   const points=data.items.filter(row=>row.month);
   const title=document.createElement("h2");
-  title.textContent="Monthly launches and wind at liftoff (UTC)";
+  title.textContent=ui("trendTitle");
   box.append(title);
-  if (!points.length) { box.append("No matching launches."); return; }
-  const max=Math.max(1,...points.map(row=>Math.max(row.launches,Number(row.wind))));
-  const step=Math.max(40,760/points.length);
-  const width=step*points.length+56;
-  const x=i=>48+step*(i+.5);
-  const y=v=>195-170*v/max;
-  const svg=document.createElement("div");
-  svg.className="plot";
-  const bars=points.map((row,i)=>{
-    const prev=points[i-1];
-    const line=prev?.wind!=null && row.wind!=null ? '<line stroke="#ad381d" stroke-width="3" x1="'+x(i-1)+'" y1="'+y(prev.wind)+'" x2="'+x(i)+'" y2="'+y(row.wind)+'"/>' : "";
-    const dot=row.wind==null?"":'<circle fill="#ad381d" cx="'+x(i)+'" cy="'+y(row.wind)+'" r="5"/>';
-    return '<g><title>'+escapeHtml(row.month+ " \u00b7 "+row.launches+" launches / "+(row.wind??"\u2014")+" km/h")+'</title>'+
-      '<rect fill="#3791ca" x="'+(x(i)-13)+'" width="26" y="'+y(row.launches)+'" height="'+(195-y(row.launches))+'"/>'+
-      '<text font-size="12" transform="translate('+x(i)+',210) rotate(45)">'+escapeHtml(row.month)+'</text></g>'+line+dot;
+  if (!points.length) { box.append(ui("No matching launches.")); return; }
+  const peak = key => Math.max(4, Math.ceil(Math.max(...points.map(p => Number(p[key]))) / 4) * 4);
+  const countMax = peak("launches"), windMax = peak("wind");
+  const step = Math.max(46, 810 / points.length);
+  const width = step * points.length + 88;
+  const x = i => 44 + step * (i + .5);
+  const y = (v, max) => 184 - 160 * v / max;
+  const format = n => Number(n).toLocaleString(currentLanguage, {maximumFractionDigits:1});
+  const sample = row => (row.launches - row.missing_wind) + "/" + row.launches;
+  const speed = row => row.wind == null ? "—" : format(row.wind) + " km/h";
+  const label = row => [row.month, row.launches + " " + ui("launches"), speed(row),
+    ui("Coverage") + " " + sample(row)].join("  ·  ");
+  const legend = document.createElement("div");
+  legend.className = "trendLegend";
+  for (const text of [ui("launches"), ui("wind") + " (km/h)"]) {
+    legend.append(Object.assign(document.createElement("strong"), {textContent:text}));
+  }
+  const graph = document.createElement("div");
+  graph.className = "plot";
+  const grid = [0,.25,.5,.75,1].map(k => {
+    const h = y(k,1);
+    return `<path d="M37 ${h} H${width-37}" stroke="#c6d9e7"/>
+      <text x="29" y="${h+4}" text-anchor="end" fill="#115f98">${k*countMax}</text>
+      <text x="${width-29}" y="${h+4}" fill="#a23c13">${k*windMax}</text>`;
+  }).join("");
+  const bars = [], lines = [], dots = [], targets = [];
+  points.forEach((row,i) => {
+    const cx = x(i), top = y(row.launches,countMax), cy = y(row.wind,windMax);
+    const prev = points[i-1];
+    bars.push(`<rect x="${cx-14}" y="${top}" width="28" height="${184-top}" rx="4" fill="#80bee6"/>
+      <text transform="translate(${cx-13},200) rotate(37)" fill="#334d68">${escapeHtml(row.month)}</text>`);
+    if (row.wind != null) {
+      const month = s => Number(s.slice(0,4))*12 + Number(s.slice(5));
+      if (prev?.wind != null && month(row.month) === month(prev.month)+1) {
+        lines.push(`<line x1="${x(i-1)}" y1="${y(prev.wind,windMax)}" x2="${cx}" y2="${cy}" stroke="#b94413" stroke-width="3"/>`);
+      }
+      dots.push(`<circle cx="${cx}" cy="${cy}" r="5" stroke="#a5360a" stroke-width="2.5" fill="${row.missing_wind ? "white" : "#eb6829"}"/>`);
+    }
+    targets.push(`<rect tabindex="0" role="img" aria-label="${escapeHtml(label(row))}" x="${cx-step/2}" width="${step}" y="8" height="230" fill="transparent"/>`);
   });
-  svg.innerHTML='<svg role="img" aria-label="Monthly launches and mean wind" height="270" width="'+width+'">'+
-    [0,.5,1].map(k=>'<text x="0" y="'+y(k*max)+'">'+(max*k).toFixed(1)+'</text><path d="M45 '+y(k*max)+' H'+width+'" stroke="#bcd4e3"/>').join("")+bars.join("")+'</svg>';
-  box.append("Blue bars: launch count. Orange line: mean wind (km/h). Missing samples leave gaps.",svg);
+  graph.innerHTML = `<svg width="${width}" height="244" font-size="12">${[...grid,...bars,...lines,...dots,...targets].join("")}</svg>`;
+  const readout = document.createElement("output");
+  readout.textContent = label(points.filter(p => p.wind != null && !p.missing_wind).at(-1) || points.at(-1));
+  graph.querySelectorAll("[tabindex]").forEach((el,i) => {
+    const show = () => { readout.textContent = label(points[i]); };
+    for (const event of ["pointerenter","focus","click"]) el.addEventListener(event, show);
+  });
+  box.append(ui("trendHelp"),legend,graph,readout);
   const details=document.createElement("details");
-  const missing=points.filter(row=>row.missing_wind).map(r=>r.month).join(", ");
-  details.append(Object.assign(document.createElement("summary"),{textContent:"Coverage and values - Missing wind: "+(missing||"none")}),
-    table(points,["month","launches","wind","missing_wind"]));
+  details.append(Object.assign(document.createElement("summary"),{textContent:ui("Coverage")}),
+    table(points.map(row=>({...row,wind:speed(row),Coverage:sample(row)})),["month","launches","wind","Coverage","missing_wind"]));
   box.append(details);
 }
 
@@ -580,4 +652,5 @@ document.addEventListener("translationsapplied", renderTranslatedData);
 document.getElementById("locationFilter").addEventListener("input", renderDashboard);
 document.getElementById("loadDashboard").addEventListener("click", loadDashboard);
 applyTranslations();
-checkHealth();
+$("busy").hidden = false;
+loadDashboard().finally(() => { $("busy").hidden = pending > 0; });

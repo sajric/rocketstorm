@@ -50,7 +50,7 @@ header {
   transition: background .3s;
 }
 .brand { margin-left: auto; font-size: 19px; letter-spacing: -.05em }
-.brand::before { content: "✦"; color: var(--accent); margin-right: 7px }
+.brand { display:flex; align-items:center; gap:7px }
 nav { gap: 5px }
 button, input {
   font: inherit;
@@ -416,3 +416,38 @@ th { position: sticky; top: 0; background: #e3edf7; white-space: nowrap }
 .plot { overflow-x:auto; padding:12px 0 }
 #trends h2 { margin-top:0 }
 #trends summary { cursor:pointer }
+
+#busy, #notice:not(:empty) { margin-top:12px; padding:9px 14px; border-radius:10px; background:#fff0eb }
+#busy { color:var(--accent); background:var(--tint) }
+#busy::before { content:""; display:inline-block; width:12px; height:12px; border:2px solid currentColor; border-right-color:transparent; border-radius:50%; vertical-align:middle; margin-right:10px }
+#notice.success:not(:empty) { background:#dbf8ed; color:#096249 }
+#account input, #period input { padding:10px; font:inherit; border:1px solid var(--line); border-radius:10px; max-width:100%; min-width:0 }
+#loginUser, #period button:first-of-type, #adminActions [aria-pressed=true] { background:var(--accent); color:white }
+#adminPanel .table-wrap { margin-block:12px; max-height:420px; border:1px solid var(--line); border-radius:12px }
+#adminPanel th { position:sticky; top:0; background:var(--tint) }
+#adminPanel tr:hover { background:#eef6ff }
+.plot svg { display:block; margin:auto }
+.plot [tabindex]:is(:focus,:hover) { fill:#09508814; outline:none; stroke:#226da4 }
+.trendLegend, #trends output { display:flex; flex-wrap:wrap; justify-content:space-between; margin-top:12px; color:#115f98 }
+.trendLegend strong:last-child { color:#a23c13 }
+#trends output { margin:0 0 10px; padding:9px 14px; background:var(--tint); font-weight:600; border-radius:10px; white-space:pre-wrap }
+#graduation strong { font-size:21px; color:#ffda64 }
+#victory.complete { max-height:92dvh; overflow-y:auto; border-color:#ffda64 }
+#victory.complete .prize { font-size:clamp(40px,11vw,68px) }
+@media (prefers-reduced-motion:no-preference) {
+  #busy::before { animation:orbitLoader .8s linear infinite }
+  #victory.complete[open] .prize { animation:prizePop .8s both, starGlow 1s .8s alternate 2 }
+}
+@keyframes orbitLoader { to { transform:rotate(360deg) } }
+@keyframes starGlow { to { transform:scale(1.13); text-shadow:0 0 32px #ffa600 } }
+@media (max-width:600px) {
+  #period label, #period input, #loginForm input { width:100% }
+  #account, #period, #trends, #period label { min-width:0; overflow-wrap:anywhere }
+  #identity { width:100% }
+}
+
+#access { color:var(--accent); background:var(--tint); padding:8px 14px; border-radius:20px }
+body[data-mode="lab"] #access, #account:has(#loginForm[hidden]):has(#signed[hidden]):has(#busy[hidden]):has(#notice:empty) { display:none }
+@media (max-width:680px) {
+  #access { order:2; margin-left:auto; font-size:14px }
+}

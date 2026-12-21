@@ -90,6 +90,18 @@ class Imported(API):
         self.assertEqual(self.req("analytics/weather-summary?end=2001-01-01")["total_launches"],0)
         self.assertEqual(self.req("launches?site=other")["count"],0)
 
+    def test_guest_dashboard(self):
+        rows = self.req("public/launches?limit=1", token="")["items"]
+        self.assertEqual(len(rows), 1)
+        self.assertNotIn("source_endpoint", rows[0])
+        for route in ("weather-summary", "wind-risk", "by-location", "orbits-breakdown", "trends"):
+            self.req("public/analytics/" + route, token="")
+        self.req("public/launches?limit=201", 400, token="")
+        self.req("public/analytics/trends?start=2026-03-01&end=2025-01-01", 400, token="")
+        for path in ("auth/me", "users", "admin/usage", "etl/weather/history"):
+            self.req(path, 401, token="")
+        self.req("etl/weather/run", 401, {}, token="")
+
     def test_access(self):
         self.req("launches",401,token="")
         self.req("analytics/trends",401,token="")

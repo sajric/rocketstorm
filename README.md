@@ -1,6 +1,6 @@
-﻿# RocketStorm · Phase 3
+﻿# RocketStorm · Phase 4
 
-RocketStorm connects a launch and weather dashboard with a browser-based spaceflight game. Core analytics and the simulator support English, Bosnian, Catalan, Spanish and Italian. New administration and profile controls use English.
+RocketStorm connects a launch and weather dashboard with a browser-based spaceflight game. Analytics, administration, profiles and the simulator support English, Bosnian, Catalan, Spanish and Italian.
 
 ## Local setup
 
@@ -19,6 +19,8 @@ This setup is intended for local development. Keep the published ports private a
 ## What to try
 
 **Analytics** opens with a short globe rotation. Select a country or launch site, review weather coverage, wind risk and orbit counts, or search the table by location. The dashboard can page through up to 10,000 rows and shows the first 50 matching rows in the table. Failure and cancellation panels use separate groups. Cause labels are estimates from reported text and categories. A missing cancellation sample has no percentage.
+
+**Reading the monthly chart** — Blue bars use the left axis and count scheduled entries, including future missions. The right axis shows average wind at 10 m in km/h for the scheduled UTC hours. Select a month to see the number of available values divided by scheduled entries. A hollow dot means partial coverage. A gap means there is no value to plot. The date and site form filters the chart. Globe selections narrow the cards and launch table. Neither a high average nor a single forecast establishes the cause of a cancellation.
 
 **Launch Lab** has six sites, four rockets and three delivery challenges. Select a destination and use the info buttons to understand the mass, capacity and fuel objectives. Test manual wind and storm settings or enable current Open-Meteo conditions. A simulated launch requires adequate capacity and fuel, wind at or below 30 km/h and no thunderstorm. Missing live data blocks live mode. A completed delivery earns one star per destination when all objectives match. Stars reset on reload. The simulator never writes flights to PostgreSQL.
 
@@ -43,12 +45,12 @@ Create the first admin on an empty installation with `docker compose exec api py
 | --- | --- |
 | GET | `/health` |
 | GET | `/api/v1/launches`, `/api/v1/launches/{launch_id}` |
-| GET | `/api/v1/analytics/` followed by `weather-summary`, `wind-risk`, `by-location`, `reasons-breakdown` or `orbits-breakdown` |
+| GET | `/api/v1/analytics/` followed by `weather-summary`, `wind-risk`, `by-location`, `reasons-breakdown`, `orbits-breakdown` or `trends` |
 | POST | `/api/v1/auth/register`, `/api/v1/auth/login` |
 | GET | `/api/v1/auth/me`, `/api/v1/admin/etl/runs` |
 | POST | `/api/v1/admin/etl/run` |
 
-Additional routes include authentication refresh and logout, user management, trend summaries, usage statistics and per-source ETL run, results and history. Access analytics with an authenticated session. See the examples below and [full API examples](http://localhost:8000/docs).
+Additional routes include authentication refresh and logout, user management, trend summaries, usage statistics and per-source ETL run, results and history. Guests can open Analytics immediately. Read-only GET routes under `/api/v1/public/` serve `launches` with selected fields and `analytics/{weather-summary,wind-risk,by-location,orbits-breakdown,trends}`. The original routes still require a session. Sign in to save a preferred site. Administration requires an admin account. See the examples below and [full API examples](http://localhost:8000/docs).
 
 ## Tests
 
@@ -110,6 +112,8 @@ Invoke-RestMethod "$api/auth/logout" -Method Post -ContentType application/json 
 
 Median and p95 use Locust's approximate percentile table.  Each run used the same 430 synthetic launches, 344 matching weather rows and random 0.5–1.5 s client waits. The API checks sessions, queries data and writes a usage event. Creating a database connection at each step was a plausible bottleneck. Reusing connections improved p95 by 82.9% at 50 users. The p99 regression warrants repeated tests and pool wait instrumentation. Local parallel Docker activity and random request mixes limit causal conclusions.
 
+A separate Phase 4 repeat of the 50-user pooled configuration without concurrent builds completed 2,729 requests in 60 seconds at 45.88 requests/s with no failures. Median, p95 and p99 were 9, 44 and 92 ms. This variability leaves the original tail regression unexplained.
+
 ## Operational limits
 
-PostgreSQL is a single node. Docker separates processes, without database replication or failover. Usage aggregates cover the top 100 routes and accounts over 24 hours. Import quotas use a shared database ledger for Launch Library. Open-Meteo uses bounded batches and pacing. Manual cycles and browser requests also consume provider quota. Avoid repeated triggers. In-flight manual jobs are subprocesses and can be interrupted by a container restart. The UI uses English for new admin and account controls. External data storage and release permissions must be checked before public redistribution.
+PostgreSQL is a single node. Docker separates processes, without database replication or failover. Usage aggregates cover the top 100 routes and accounts over 24 hours. Import quotas use a shared database ledger for Launch Library. Open-Meteo uses bounded batches and pacing. Manual cycles and browser requests also consume provider quota. Avoid repeated triggers. In-flight manual jobs are subprocesses and can be interrupted by a container restart. Account, chart and admin controls support English, Bosnian, Catalan, Spanish and Italian. Source records, diagnostic messages and introductory mission questions can retain their original language. External data storage and release permissions must be checked before public redistribution.

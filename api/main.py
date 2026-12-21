@@ -29,6 +29,7 @@ app.include_router(router)
 app.include_router(jobs.router)
 app.get("/health", tags=["Monitoring"])(monitor.health)
 app.get("/api/v1/admin/usage", dependencies=[Depends(admin)])(monitor.usage)
+guest = APIRouter(prefix="/api/v1/public", tags=["Guest dashboard"])
 analytics = APIRouter(dependencies=[Depends(current)], tags=["Launch analytics"])
 
 
@@ -205,6 +206,7 @@ def get_launch(launch_id: int) -> dict[str, Any]:
     return row
 
 
+@guest.get("/analytics/weather-summary")
 @analytics.get("/api/v1/analytics/weather-summary")
 def analytics_weather_summary(filters: Filters = Depends()) -> dict[str, Any]:
     query = """
@@ -229,6 +231,7 @@ def analytics_weather_summary(filters: Filters = Depends()) -> dict[str, Any]:
     return summary or {}
 
 
+@guest.get("/analytics/wind-risk")
 @analytics.get("/api/v1/analytics/wind-risk")
 def analytics_wind_risk(filters: Filters = Depends()) -> dict[str, Any]:
     query = """
@@ -259,6 +262,7 @@ def analytics_wind_risk(filters: Filters = Depends()) -> dict[str, Any]:
     return {"summary_counts": counts, "items": items}
 
 
+@guest.get("/analytics/by-location")
 @analytics.get("/api/v1/analytics/by-location")
 def analytics_by_location(filters: Filters = Depends()) -> dict[str, Any]:
     query = """
@@ -334,6 +338,7 @@ def analytics_reasons_breakdown(filters: Filters = Depends()) -> dict[str, Any]:
     }
 
 
+@guest.get("/analytics/orbits-breakdown")
 @analytics.get("/api/v1/analytics/orbits-breakdown")
 def analytics_orbits_breakdown(filters: Filters = Depends()) -> dict[str, Any]:
     query = """
@@ -361,6 +366,7 @@ def analytics_orbits_breakdown(filters: Filters = Depends()) -> dict[str, Any]:
     return {"total_launches": total, "items": items}
 
 
+@guest.get("/analytics/trends")
 @analytics.get("/api/v1/analytics/trends")
 def trends(filters: Filters = Depends()):
     """UTC months with launch counts, missing weather samples and mean 10 m wind in km/h."""
@@ -375,5 +381,19 @@ def trends(filters: Filters = Depends()):
         return {"items": rows, "sources": monitor.sources(db)}
 
 
+@guest.get("/launches")
+def dashboard_launches(filters: Filters = Depends(),
+                       limit: int = Query(50, ge=1, le=200),
+                       offset: int = Query(0, ge=0)):
+    page = list_launches(filters, limit, offset, None, None, "all")
+    fields = ("id", "name", "net_utc", "location_name", "latitude", "longitude",
+              "status_name", "status_abbrev", "reason_detail", "reason_category",
+              "orbit_name", "weather_hour_utc", "temperature_2m", "wind_speed_10m",
+              "wind_gusts_10m", "cloud_cover")
+    page["items"] = [{key: row[key] for key in fields} for row in page["items"]]
+    return page
+
+
+app.include_router(guest)
 app.include_router(analytics)
 app.openapi = lambda: examples.schema(app)
