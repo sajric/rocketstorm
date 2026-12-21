@@ -1,0 +1,17 @@
+ALTER TABLE users ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS preferred_location TEXT;
+CREATE TABLE IF NOT EXISTS sessions (
+    id UUID PRIMARY KEY,
+    user_id INTEGER REFERENCES users(id) NOT NULL,
+    refresh_digest TEXT UNIQUE NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS session_user_idx ON sessions(user_id);
+CREATE TABLE IF NOT EXISTS usage_events (
+    request_id UUID PRIMARY KEY, route TEXT NOT NULL, user_id INTEGER,
+    status INTEGER NOT NULL, duration_ms INTEGER NOT NULL, at TIMESTAMPTZ DEFAULT now()
+);
+ALTER TABLE etl_runs ADD COLUMN IF NOT EXISTS source TEXT DEFAULT 'combined';
+ALTER TABLE etl_runs ADD COLUMN IF NOT EXISTS fetched INT DEFAULT 0;
+CREATE INDEX IF NOT EXISTS runs_source ON etl_runs(source,id DESC);
+CREATE TABLE IF NOT EXISTS ll_requests (at TIMESTAMPTZ DEFAULT now());

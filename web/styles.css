@@ -406,3 +406,13 @@ th { position: sticky; top: 0; background: #e3edf7; white-space: nowrap }
   #labStage { height: min(85vw, 430px) }
   .flight-panel { border: 0; border-top: 1px solid var(--line) }
 }
+
+#account, #period, #trends { margin: 16px 0 }
+#notice, #editError { color:#9f351a; font-weight:600 }
+#adminPanel .row, #adminActions { margin:14px 0 }
+#editAccount { background:var(--surface); color:inherit; border:1px solid var(--line); border-radius:18px; max-width:min(460px,94vw) }
+#editAccount::backdrop { background:#09173099 }
+#editAccount input, #editAccount select { display:block; width:100%; margin:5px 0 14px; padding:10px }
+.plot { overflow-x:auto; padding:12px 0 }
+#trends h2 { margin-top:0 }
+#trends summary { cursor:pointer }

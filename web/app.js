@@ -2,12 +2,10 @@ import { createLaunchLab } from "./globe-lab.js";
 import { createAnalyticsGlobe } from "./globe-analytics.js";
 import { t, currentLanguage, applyTranslations } from "./i18n.js";
 
-const API_BASE = "http://localhost:8000";
-let jwtToken = null;
+const API_BASE = location.port === "18081" ? "http://localhost:18080" : "http://localhost:8000";
+
 let dashboardData = null;
 let healthState = { type: "checking" };
-let authInfoState = null;
-let adminOutputState = null;
 
 const globe = createAnalyticsGlobe(() => {
   document.getElementById("locationFilter").value = "";
@@ -27,14 +25,7 @@ function renderTranslatedData() {
     document.getElementById("healthStatus").textContent = t("healthChecking");
   }
 
-  if (authInfoState) {
-    document.getElementById("authInfo").textContent = t(authInfoState.key, authInfoState.params);
-  } else {
-    document.getElementById("authInfo").textContent = t("authRequired");
-  }
-
   renderDashboard();
-  renderAdminOutput();
 }
 
 async function checkHealth() {
@@ -57,7 +48,9 @@ async function fetchJson(url, timeoutMs = 7000) {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetch(url, { signal: controller.signal });
+    const path=new URL(url);
+    for (const [k,v] of filters) path.searchParams.set(k,v);
+    const response = await authorized(path, { signal: controller.signal });
     if (!response.ok) {
       console.warn(`Request failed (${response.status}): ${url}`);
       return null;
@@ -122,16 +115,24 @@ function formatTimestamp(value) {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString(currentLanguage);
 }
 
+let revision=0;
 async function loadDashboard() {
+  if (!session) return;
+  const version=++revision;
   checkHealth();
-  const [sum, risk, launches, locations, orbits] = await Promise.all([
+  const [sum, risk, launches, locations, orbits, series] = await Promise.all([
     fetchJson(`${API_BASE}/api/v1/analytics/weather-summary`),
     fetchJson(`${API_BASE}/api/v1/analytics/wind-risk`),
     fetchAllLaunches(),
     fetchJson(`${API_BASE}/api/v1/analytics/by-location`),
-    fetchJson(`${API_BASE}/api/v1/analytics/orbits-breakdown`)
+    fetchJson(`${API_BASE}/api/v1/analytics/orbits-breakdown`),
+    fetchJson(API_BASE+"/api/v1/analytics/trends")
   ]);
 
+  if (!session || revision!==version) return;
+  chart(series);
+  $("sites").replaceChildren(...(locations?.items??[]).map(r=>new Option(r.location_name,r.location_name)));
+  $("protected").hidden=false;
   dashboardData = { sum, risk, launches, locations, orbits };
   globe.update(dashboardData);
   renderDashboard();
@@ -253,171 +254,241 @@ function renderDashboard() {
   }).join("");
 }
 
-function clearSession() {
-  jwtToken = null;
-  authInfoState = null;
-  document.getElementById("authInfo").textContent = t("authRequired");
+const $ = id => document.getElementById(id);
+let session, refreshPromise, editing;
+let panel = "", page = 1, role = "", source = "launches";
+let filters = new URLSearchParams();
+
+function signOut() {
+  session = dashboardData = null;
+  $("protected").hidden = $("signed").hidden = $("adminDesk").hidden = true;
+  $("loginForm").hidden = false;
+  $("adminPanel").replaceChildren();
+  $("sites").replaceChildren();
+  $("editAccount").close();
+  $("period").reset();
+  $("locationFilter").value = "";
+  $("globeReset").click();
+  filters = new URLSearchParams();
+  panel = "";
+  $("notice").textContent = "";
 }
 
-async function authenticate(register) {
-  const username = document.getElementById("authUser").value.trim();
-  const field = document.getElementById("authPass");
-  const password = field.value;
-  const headers = { "Content-Type": "application/json" };
-  if (register && jwtToken) headers.Authorization = "Bearer " + jwtToken;
-  if (!register) clearSession();
-  adminOutputState = null;
-  renderAdminOutput();
-  const response = await fetch(API_BASE + "/api/v1/auth/" + (register ? "register" : "login"), {
-    signal: AbortSignal.timeout(15000), method: "POST", headers,
-    body: JSON.stringify(register ? { username, password, role: "admin" } : { username, password })
+async function unpack(response) {
+  if (response.status === 204) return;
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error?.message || "Request failed");
+  return data;
+}
+
+async function authorized(url, options = {}) {
+  const send = () => fetch(url, {...options, headers: {...options.headers, Authorization:"Bearer "+session.access_token}});
+  const original = session;
+  const r = await send();
+  if (!session) throw new Error("Signed out");
+  if (r.status !== 401) return r;
+  if (session === original) {
+    refreshPromise ??= json("/auth/refresh","POST",{refresh_token:session.refresh_token},false)
+      .then(data => { if (session === original) session = data; })
+      .catch(error => { if (session === original) signOut(); throw error; })
+      .finally(() => {refreshPromise=null;});
+    await refreshPromise;
+  }
+  if (!session) throw new Error("Signed out");
+  return send();
+}
+
+async function json(path, method="GET", body, secure=true) {
+  const url = API_BASE+"/api/v1"+path;
+  return unpack(await (secure ? authorized : fetch)(url, {
+    method, signal: AbortSignal.timeout(20000), headers: {"Content-Type":"application/json"},
+    body: JSON.stringify(body)
+  }));
+}
+
+function action(fn) {
+  return async event => {
+    event.preventDefault();
+    $("notice").textContent = "";
+    try { await fn(event); }
+    catch (error) { $($("editAccount").open ? "editError":"notice").textContent = error.message; }
+  };
+}
+
+$("loginForm").onsubmit = action(async event => {
+  const data = await json(event.submitter?.id === "signup" ? "/auth/register" : "/auth/login",
+    "POST",{username:$("authUser").value.trim(),password:$("authPass").value},false);
+  $("loginForm").reset();
+  session = data;
+  $("identity").textContent = data.user.username+ " \u00b7 "+data.user.role;
+  $("loginForm").hidden = true;
+  $("signed").hidden = false;
+  $("adminDesk").hidden = data.user.role !== "admin";
+  $("siteQuery").value = data.user.preferred_location || "";
+  await applyFilters();
+});
+
+$("logout").onclick = action(async () => {
+  try { await json("/auth/logout","POST",{refresh_token:session.refresh_token},false); }
+  finally { signOut(); }
+});
+
+function editor(user) {
+  editing = user;
+  $("editError").textContent = "";
+  $("editorTitle").textContent = user ? "Edit profile" : "New account";
+  $("editName").value = user?.username || "";
+  $("editPass").value = "";
+  $("editPass").required = !user;
+  $("preferred").value = user?.preferred_location || "";
+  $("roleField").hidden = session.user.role !== "admin" || user?.id === session.user.id;
+  $("newRole").value = user?.role || "user";
+  $("locationField").hidden = !user;
+  $("deleteUser").hidden = !user;
+  $("editAccount").showModal();
+}
+$("profile").onclick = () => editor(session.user);
+$("cancelEdit").onclick = () => $("editAccount").close();
+$("deleteUser").onclick = action(async () => {
+  if (!confirm("Deactivate this account and end all its sessions?")) return;
+  await json("/users/"+editing.id,"DELETE");
+  $("editAccount").close();
+  if (editing.id === session.user.id) signOut();
+  else await showPanel();
+});
+$("userForm").onsubmit = action(async () => {
+  const body = {username:$("editName").value.trim()};
+  if ($("editPass").value) body.password = $("editPass").value;
+  if (!editing) await json("/users","POST",{...body,role:$("newRole").value});
+  else {
+    const path = "/users/"+editing.id;
+    const updated = await json(path,"PUT",{...body,preferred_location:$("preferred").value.trim()});
+    if (editing.role !== $("newRole").value) await json(path+"/role","PUT",{role:$("newRole").value});
+    if (session.user.id === editing.id) {
+      if (body.password) { signOut(); return; }
+      session.user = updated;
+      $("identity").textContent = updated.username+ " \u00b7 "+updated.role;
+      $("siteQuery").value = updated.preferred_location;
+      await applyFilters();
+    }
+  }
+  $("editAccount").close();
+  if (panel) await showPanel();
+});
+
+function table(rows, fields, edit=false) {
+  const wrap = document.createElement("div");
+  wrap.className = "table-wrap";
+  const table = document.createElement("table");
+  const heading = table.insertRow();
+  for (const key of fields) heading.append(Object.assign(document.createElement("th"),{textContent:key.replaceAll("_"," ")}));
+  for (const row of rows) {
+    const tr = table.insertRow();
+    for (const key of fields) tr.insertCell().textContent = row[key] ?? "\u2014";
+    if (edit) tr.insertCell().append(button("Edit",()=>editor(row)));
+  }
+  wrap.append(rows.length ? table : "No records yet.");
+  return wrap;
+}
+
+function button(label, fn) {
+  const b = document.createElement("button");
+  b.textContent = label;
+  b.onclick = action(fn);
+  return b;
+}
+
+let panelVersion = 0;
+async function showPanel() {
+  const version = ++panelVersion;
+  const root = document.createDocumentFragment();
+  const bar = document.createElement("div");
+  bar.className = "row";
+  root.append(bar);
+  const paging = count => {
+    if (page>1) bar.append(button("Previous",()=>{page--;return showPanel();}));
+    bar.append("Page "+page);
+    if (count===10) bar.append(button("Next",()=>{page++;return showPanel();}));
+  };
+  if (panel==="users") {
+    const data = await json("/users?limit=10&page="+page+(role?"&role="+role:""));
+    bar.append(button("+ Account",()=>editor(null)));
+    for (const value of ["","user","admin"]) bar.append(button((role===value?"\u2713 ":"")+(value||"All"),()=>{
+      role=value;page=1;return showPanel();
+    }));
+    paging(data.items.length);
+    root.append(table(data.items,["id","username","role","preferred_location","created_at"],true));
+  } else if (panel==="runs") {
+    const health = await unpack(await fetch(API_BASE+"/health"));
+    for (const key of ["launches","weather"]) bar.append(button((source===key?"\u2713 ":"")+key,()=>{
+      source=key;page=1;return showPanel();
+    }));
+    bar.append(button("Run "+source,async ()=>{
+      const run=await json("/etl/"+source+"/run","POST");
+      $("notice").textContent="Queued #"+run.run_id+" - Refresh history to check completion.";
+      page=1;await showPanel();
+    }),button("Refresh history",showPanel));
+    const data=await json("/etl/"+source+"/history?limit=10&page="+page);
+    paging(data.items.length);
+    root.append(table(Object.entries(health.sources).map(([name,v])=>({name,...v})),
+      ["name","latest","last_success","age_seconds","last_error_at","last_error"]));
+    root.append(table(data.items,["id","status","started_at","finished_at","fetched","launches_upserted","weather_upserted","error_message"]));
+  } else if (panel==="usage") {
+    const data=await json("/admin/usage");
+    for (const key of ["routes","users"]) root.append(key==="routes"?"Endpoint":"User ID",
+      table(data[key],["label","requests","errors","error_percent"]));
+  } else if (panel==="raw") {
+    const data=await json("/launches?limit=10&offset="+(page-1)*10);
+    paging(data.items.length);
+    root.append(table(data.items,Object.keys(data.items[0]||{})));
+  }
+  if (session?.user.role==="admin" && version===panelVersion) $("adminPanel").replaceChildren(root);
+}
+$("adminActions").onclick = action(event=>{
+  if (!event.target.dataset.panel) return;
+  panel=event.target.dataset.panel;page=1;return showPanel();
+});
+
+async function applyFilters() {
+  const args = {start:$("fromDate").value,end:$("toDate").value,site:$("siteQuery").value.trim()};
+  if (args.start && args.end && args.start>args.end) throw new Error("Check the date range.");
+  filters = new URLSearchParams(Object.entries(args).filter(([,v])=>v));
+  return loadDashboard();
+}
+$("period").onsubmit=action(applyFilters);
+$("allDates").onclick=action(()=>{$("period").reset();return applyFilters();});
+function chart(data) {
+  const box=$("trends");
+  box.replaceChildren();
+  if (!data) { box.textContent="Trend data unavailable"; return; }
+  const points=data.items.filter(row=>row.month);
+  const title=document.createElement("h2");
+  title.textContent="Monthly launches and wind at liftoff (UTC)";
+  box.append(title);
+  if (!points.length) { box.append("No matching launches."); return; }
+  const max=Math.max(1,...points.map(row=>Math.max(row.launches,Number(row.wind))));
+  const step=Math.max(40,760/points.length);
+  const width=step*points.length+56;
+  const x=i=>48+step*(i+.5);
+  const y=v=>195-170*v/max;
+  const svg=document.createElement("div");
+  svg.className="plot";
+  const bars=points.map((row,i)=>{
+    const prev=points[i-1];
+    const line=prev?.wind!=null && row.wind!=null ? '<line stroke="#ad381d" stroke-width="3" x1="'+x(i-1)+'" y1="'+y(prev.wind)+'" x2="'+x(i)+'" y2="'+y(row.wind)+'"/>' : "";
+    const dot=row.wind==null?"":'<circle fill="#ad381d" cx="'+x(i)+'" cy="'+y(row.wind)+'" r="5"/>';
+    return '<g><title>'+escapeHtml(row.month+ " \u00b7 "+row.launches+" launches / "+(row.wind??"\u2014")+" km/h")+'</title>'+
+      '<rect fill="#3791ca" x="'+(x(i)-13)+'" width="26" y="'+y(row.launches)+'" height="'+(195-y(row.launches))+'"/>'+
+      '<text font-size="12" transform="translate('+x(i)+',210) rotate(45)">'+escapeHtml(row.month)+'</text></g>'+line+dot;
   });
-  field.value = "";
-  if (!response.ok) {
-    if (response.status === 401) clearSession();
-    const key = response.status === 422 ? "authInvalid" : response.status === 409 ? "authDuplicate"
-      : response.status === 401 && !register ? "authWrong" : "authLoginRequired";
-    adminOutputState = response.status >= 500 ? { type: "networkError" } : { type: "message", key };
-    renderAdminOutput();
-    return;
-  }
-  const d = await response.json();
-  jwtToken = d.access_token;
-  authInfoState = {
-    key: register ? "authRegistered" : "authLoggedIn",
-    params: { username: d.user.username, role: d.user.role }
-  };
-  applyTranslations();
-}
-
-function renderAdminOutput() {
-  const output = document.getElementById("adminOutput");
-  if (!adminOutputState) {
-    output.innerHTML = "";
-    return;
-  }
-
-  if (adminOutputState.type === "message") {
-    output.textContent = t(adminOutputState.key);
-    return;
-  }
-  if (adminOutputState.type === "requestError") {
-    output.textContent = t("etlRequestFailed", { status: adminOutputState.status });
-    return;
-  }
-  if (adminOutputState.type === "networkError") {
-    output.textContent = t("etlNetworkError");
-    return;
-  }
-  if (adminOutputState.type === "triggered") {
-    output.textContent = t("etlTriggered", { limit: adminOutputState.limit });
-    return;
-  }
-  if (adminOutputState.type === "accepted") {
-    output.textContent = t("etlAccepted");
-    return;
-  }
-
-  const runs = adminOutputState.items;
-  if (!runs.length) {
-    output.textContent = t("etlNoRuns");
-    return;
-  }
-
-  const statusInfo = value => {
-    const statusKey = {
-      running: "etlStatusRunning",
-      success: "etlStatusSuccess",
-      failed: "etlStatusFailed"
-    }[String(value || "").toLowerCase()];
-    return {
-      label: statusKey ? t(statusKey) : t("etlStatusUnknown"),
-      className: ["running", "success", "failed"].includes(String(value || "").toLowerCase())
-        ? String(value).toLowerCase()
-        : "unknown"
-    };
-  };
-  output.innerHTML = `
-    <div class="admin-output-heading">${t("etlRunsHeading", { count: runs.length })}</div>
-    <div class="admin-table-wrap">
-      <table class="admin-table">
-        <thead>
-          <tr>
-            <th>${t("etlRunId")}</th>
-            <th>${t("etlRunStatus")}</th>
-            <th>${t("etlStartedAt")}</th>
-            <th>${t("etlFinishedAt")}</th>
-            <th>${t("etlLaunchesUpserted")}</th>
-            <th>${t("etlWeatherUpserted")}</th>
-            <th>${t("etlRunError")}</th>
-          </tr>
-        </thead>
-        <tbody>${runs.map(run => {
-          const status = statusInfo(run.status);
-          return `<tr>
-            <td>${escapeHtml(run.id ?? "—")}</td>
-            <td><span class="badge ${status.className}">${status.label}</span></td>
-            <td>${escapeHtml(formatTimestamp(run.started_at))}</td>
-            <td>${escapeHtml(formatTimestamp(run.finished_at))}</td>
-            <td>${escapeHtml(run.launches_upserted ?? "—")}</td>
-            <td>${escapeHtml(run.weather_upserted ?? "—")}</td>
-            <td>${escapeHtml(run.error_message || "—")}</td>
-          </tr>`;
-        }).join("")}</tbody>
-      </table>
-    </div>
-  `;
-}
-
-async function loadEtlRuns() {
-  if (!jwtToken) {
-    adminOutputState = { type: "message", key: "authLoginRequired" };
-    renderAdminOutput();
-    return;
-  }
-  try {
-    const r = await fetch(`${API_BASE}/api/v1/admin/etl/runs`, {
-      signal: AbortSignal.timeout(60000),
-      headers: { "Authorization": `Bearer ${jwtToken}` }
-    });
-    if (!r.ok) {
-      if (r.status === 401) clearSession();
-      adminOutputState = { type: "requestError", status: r.status };
-    } else {
-      const d = await r.json();
-      adminOutputState = { type: "runs", items: Array.isArray(d.items) ? d.items : [] };
-    }
-  } catch {
-    adminOutputState = { type: "networkError" };
-  }
-  renderAdminOutput();
-}
-
-async function triggerEtl() {
-  if (!jwtToken) {
-    adminOutputState = { type: "message", key: "authLoginRequired" };
-    renderAdminOutput();
-    return;
-  }
-  try {
-    const r = await fetch(`${API_BASE}/api/v1/admin/etl/run?launch_limit=100`, {
-      signal: AbortSignal.timeout(60000),
-      method: "POST",
-      headers: { "Authorization": `Bearer ${jwtToken}` }
-    });
-    if (!r.ok) {
-      if (r.status === 401) clearSession();
-      adminOutputState = { type: "requestError", status: r.status };
-    } else {
-      const d = await r.json();
-      adminOutputState = d.status === "triggered"
-        ? { type: "triggered", limit: d.launch_limit ?? 100 }
-        : { type: "accepted" };
-    }
-  } catch {
-    adminOutputState = { type: "networkError" };
-  }
-  renderAdminOutput();
+  svg.innerHTML='<svg role="img" aria-label="Monthly launches and mean wind" height="270" width="'+width+'">'+
+    [0,.5,1].map(k=>'<text x="0" y="'+y(k*max)+'">'+(max*k).toFixed(1)+'</text><path d="M45 '+y(k*max)+' H'+width+'" stroke="#bcd4e3"/>').join("")+bars.join("")+'</svg>';
+  box.append("Blue bars: launch count. Orange line: mean wind (km/h). Missing samples leave gaps.",svg);
+  const details=document.createElement("details");
+  const missing=points.filter(row=>row.missing_wind).map(r=>r.month).join(", ");
+  details.append(Object.assign(document.createElement("summary"),{textContent:"Coverage and values - Missing wind: "+(missing||"none")}),
+    table(points,["month","launches","wind","missing_wind"]));
+  box.append(details);
 }
 
 const lab = createLaunchLab();
@@ -508,20 +579,5 @@ tabs.forEach((tab, index) => {
 document.addEventListener("translationsapplied", renderTranslatedData);
 document.getElementById("locationFilter").addEventListener("input", renderDashboard);
 document.getElementById("loadDashboard").addEventListener("click", loadDashboard);
-for (const [id, action] of Object.entries({ loginUser: () => authenticate(false), registerAdmin: () => authenticate(true), loadEtlRuns, triggerEtl })) {
-  document.getElementById(id).addEventListener("click", async () => {
-    const buttons = document.querySelectorAll("#loginUser, #registerAdmin, #loadEtlRuns, #triggerEtl");
-    buttons.forEach(button => button.disabled = true);
-    try {
-      await action();
-    } catch {
-      adminOutputState = { type: "networkError" };
-      renderAdminOutput();
-    } finally {
-      buttons.forEach(button => button.disabled = false);
-    }
-  });
-}
-
 applyTranslations();
-loadDashboard();
+checkHealth();

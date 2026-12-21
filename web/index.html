@@ -37,6 +37,47 @@
       <h1 data-i18n="summaryHeading">Launch overview</h1>
       <div id="healthStatus" class="muted" data-i18n="healthChecking">Checking API...</div>
     </div>
+    <section class="card" id="account">
+      <form class="row" id="loginForm">
+        <input id="authUser" required minlength="3" maxlength="100" placeholder="Username" autocomplete="username" data-i18n-placeholder="usernamePlaceholder">
+        <input id="authPass" required type="password" minlength="6" maxlength="128" placeholder="Password" autocomplete="current-password" data-i18n-placeholder="passwordPlaceholder">
+        <button id="loginUser" data-i18n="login">Login</button>
+        <button id="signup">Create account</button>
+      </form>
+      <div id="signed" hidden>
+        <div class="row"><strong id="identity"></strong><button id="profile">Edit profile</button><button id="logout">Log out</button></div>
+        <section id="adminDesk" hidden>
+          <h2>Mission control</h2>
+          <div class="row" id="adminActions">
+            <button data-panel="users">Users</button><button data-panel="runs">Data imports</button>
+            <button data-panel="usage">Usage (24 h)</button><button data-panel="raw">Source data</button>
+          </div>
+          <div id="adminPanel"></div>
+        </section>
+      </div>
+      <div id="notice" role="status"></div>
+    </section>
+    <dialog id="editAccount">
+      <form id="userForm">
+        <h2 id="editorTitle"></h2>
+        <label>Username<input id="editName" required minlength="3" maxlength="100"></label>
+        <label>Password<input type="password" autocomplete="new-password" id="editPass" minlength="6" maxlength="128" placeholder="Leave blank to keep"></label>
+        <label id="locationField">Default launch location<input id="preferred" list="sites" maxlength="255" placeholder="All locations"></label>
+        <datalist id="sites"></datalist>
+        <label id="roleField">Role<select id="newRole"><option>user</option><option>admin</option></select></label>
+        <p role="alert" id="editError"></p>
+        <div class="row"><button>Save</button><button type="button" id="cancelEdit">Cancel</button><button type="button" id="deleteUser">Deactivate</button></div>
+      </form>
+    </dialog>
+    <div id="protected" hidden>
+      <form class="row card" id="period">
+        <label>From <input type="date" id="fromDate"></label>
+        <label>Through <input type="date" id="toDate"></label>
+        <label>Site <input list="sites" id="siteQuery" maxlength="255" placeholder="All locations"></label>
+        <button>Apply</button><button type="button" id="allDates">Clear</button>
+      </form>
+      <section id="trends" class="card"></section>
+      <small>Launches from <a href="https://thespacedevs.com/">The Space Devs</a>. Weather from <a href="https://open-meteo.com/">Open-Meteo</a> (CC BY 4.0), matched and aggregated by RocketStorm.</small>
     <section class="slot" id="analytics-globe-slot">
       <div id="globeCanvas" aria-hidden="true"></div>
       <div class="globe-controls">
@@ -79,18 +120,6 @@
       </table>
     </div>
 
-    <h2 data-i18n="adminHeading">Admin panel (JWT login and ETL overview)</h2>
-    <div class="card">
-      <div class="row">
-        <input id="authUser" data-i18n-placeholder="usernamePlaceholder" placeholder="Username" autocomplete="username" />
-        <input id="authPass" type="password" data-i18n-placeholder="passwordPlaceholder" placeholder="Password" autocomplete="current-password" />
-        <button id="loginUser" data-i18n="login">Login</button>
-        <button id="registerAdmin" data-i18n="registerAdmin">Register admin</button>
-        <button id="loadEtlRuns" data-i18n="loadEtl">Load ETL logs</button>
-        <button id="triggerEtl" data-i18n="triggerEtl">Run ETL cycle</button>
-      </div>
-      <div id="authInfo" class="muted" data-i18n="authRequired">Not logged in. A JWT token with the admin role is required for /admin/etl/* routes.</div>
-      <div id="adminOutput" class="admin-output muted" aria-live="polite"></div>
     </div>
   </main>
   <main id="lab" hidden>

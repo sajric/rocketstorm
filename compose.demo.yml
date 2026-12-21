@@ -1,0 +1,13 @@
+services:
+  api:
+    networks: [default, preview]
+    ports:
+      - "127.0.0.1:18080:8000"
+    environment:
+      UI_ORIGINS: http://localhost:18081
+  web:
+    networks: [default, preview]
+    ports:
+      - "127.0.0.1:18081:80"
+networks:
+  preview: {}
