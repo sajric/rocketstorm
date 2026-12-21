@@ -4,530 +4,187 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>RocketStorm - Launches and Launch Pad Weather</title>
-  <style>
-    body { font-family: system-ui, -apple-system, sans-serif; margin: 0; background: #0f172a; color: #e2e8f0; }
-    header { background: #1e293b; padding: 16px 24px; border-bottom: 1px solid #334155; display: flex; justify-content: space-between; align-items: center; }
-    .container { max-width: 1120px; margin: 24px auto; padding: 0 16px; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 20px; }
-    .card { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 14px; }
-    .val { font-size: 1.5rem; font-weight: 700; color: #38bdf8; margin-top: 4px; }
-    table { width: 100%; border-collapse: collapse; background: #1e293b; border-radius: 8px; overflow: hidden; margin-bottom: 24px; }
-    th, td { padding: 10px 12px; border-bottom: 1px solid #334155; text-align: left; font-size: 0.9rem; }
-    th { background: #0f172a; color: #94a3b8; }
-    .badge { padding: 2px 8px; border-radius: 999px; font-size: 0.8rem; font-weight: 600; }
-    .low { background: #064e3b; color: #6ee7b7; }
-    .moderate { background: #78350f; color: #fcd34d; }
-    .high { background: #7f1d1d; color: #fca5a5; }
-    .unknown { background: #334155; color: #cbd5e1; }
-    input, button { padding: 8px 12px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: #f8fafc; }
-    button { background: #0284c7; border: none; cursor: pointer; font-weight: 600; }
-    button:hover { background: #0369a1; }
-    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
-    .muted { color: #94a3b8; font-size: 0.85rem; }
-    .language-selector { position: relative; display: inline-block; margin-left: 12px; }
-    .language-button { display: inline-flex; align-items: center; gap: 6px; padding: 6px 8px; }
-    .language-button svg { width: 14px; height: 14px; }
-    .language-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 10; min-width: 150px; padding: 4px; border: 1px solid #475569; border-radius: 6px; background: #0f172a; }
-    .language-menu[hidden] { display: none; }
-    .language-option { display: block; width: 100%; padding: 7px 8px; border: 0; border-radius: 4px; background: transparent; color: #f8fafc; text-align: left; font-weight: 600; }
-    .language-option:hover { background: #1e293b; }
-    .language-option.active { background: #334155; }
-  </style>
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./app.js"></script>
 </head>
-<body>
+<body data-mode="analytics">
   <header>
-    <div>
-      <strong>RocketStorm</strong> <span class="muted" data-i18n="headerSubtitle">- Launch analytics and launch pad weather</span>
-    </div>
-    <div>
-      <div id="languageSelector" class="language-selector" aria-label="Language">
-        <button id="languageButton" type="button" class="language-button" aria-haspopup="menu" aria-expanded="false" onclick="toggleLanguageMenu()">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <circle cx="12" cy="12" r="9"></circle>
-            <path d="M3 12h18M12 3c2.2 2.5 3.3 5.5 3.3 9S14.2 18.5 12 21c-2.2-2.5-3.3-5.5-3.3-9S9.8 5.5 12 3z"></path>
-          </svg>
-          <span id="activeLanguageCode">EN</span>
-        </button>
-        <div id="languageMenu" class="language-menu" role="menu" hidden>
-          <button type="button" class="language-option" role="menuitem" data-lang="en" onclick="setLanguage('en')">English (EN)</button>
-          <button type="button" class="language-option" role="menuitem" data-lang="bs" onclick="setLanguage('bs')">Bosanski (BS)</button>
-          <button type="button" class="language-option" role="menuitem" data-lang="ca" onclick="setLanguage('ca')">Català (CA)</button>
-          <button type="button" class="language-option" role="menuitem" data-lang="es" onclick="setLanguage('es')">Español (ES)</button>
-          <button type="button" class="language-option" role="menuitem" data-lang="it" onclick="setLanguage('it')">Italiano (IT)</button>
-        </div>
+    <nav>
+      <button data-mode="analytics" aria-pressed="true" data-i18n="analytics">Analytics</button>
+      <button id="modeSwitch" role="switch" aria-checked="false" aria-labelledby="labButton"></button>
+      <button id="labButton" data-mode="lab" aria-pressed="false" data-i18n="lab">Launch Lab</button>
+    </nav>
+    <strong class="brand">RocketStorm</strong>
+    <div id="languageSelector" class="language-selector" aria-label="Language">
+      <button id="languageButton" type="button" class="language-button" aria-haspopup="menu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <circle cx="12" cy="12" r="9"></circle>
+          <path d="M3 12h18M12 3c2.2 2.5 3.3 5.5 3.3 9S14.2 18.5 12 21c-2.2-2.5-3.3-5.5-3.3-9S9.8 5.5 12 3z"></path>
+        </svg>
+        <span id="activeLanguageCode">EN</span>
+      </button>
+      <div id="languageMenu" class="language-menu" role="menu" hidden>
+        <button type="button" class="language-option" role="menuitem" data-lang="en">English (EN)</button>
+        <button type="button" class="language-option" role="menuitem" data-lang="bs">Bosanski (BS)</button>
+        <button type="button" class="language-option" role="menuitem" data-lang="ca">Català (CA)</button>
+        <button type="button" class="language-option" role="menuitem" data-lang="es">Español (ES)</button>
+        <button type="button" class="language-option" role="menuitem" data-lang="it">Italiano (IT)</button>
       </div>
-      <div id="healthStatus" class="muted" data-i18n="healthChecking">Checking API...</div>
     </div>
   </header>
-
-  <div class="container">
+  <main id="analytics">
+    <div class="heading">
+      <h1 data-i18n="summaryHeading">Launch overview</h1>
+      <div id="healthStatus" class="muted" data-i18n="healthChecking">Checking API...</div>
+    </div>
+    <section class="slot" id="analytics-globe-slot">
+      <div id="globeCanvas" aria-hidden="true"></div>
+      <div class="globe-controls">
+        <label for="globeFilter" data-i18n="globeFilter"></label>
+        <div class="row">
+          <select id="globeFilter"></select>
+          <button id="globeReset" data-i18n="globeReset" disabled></button>
+        </div>
+        <div id="globeMessage" role="status" data-i18n="globeLoading"></div>
+      </div>
+    </section>
     <div class="grid" id="summaryCards"></div>
+    <section id="outcomes"></section>
+    <div class="analytics-grid" id="analyticsSummary"></div>
 
     <h2 data-i18n="launchesHeading">Launches and wind risk assessment</h2>
     <div class="row">
       <input id="locationFilter" data-i18n-placeholder="locationPlaceholder" placeholder="Filter by location (e.g. CA, Guiana)..." />
-      <button onclick="loadDashboard()" data-i18n="refresh">Refresh data</button>
-      <span id="lastSynced" class="muted"></span>
+      <button id="loadDashboard" data-i18n="refresh">Refresh data</button>
     </div>
-    <table>
-      <thead>
-        <tr>
-          <th data-i18n="launch">Launch</th>
-          <th data-i18n="netUtc">NET (UTC)</th>
-          <th data-i18n="location">Location</th>
-          <th data-i18n="temperature">Temp (°C)</th>
-          <th data-i18n="windGust">Wind / Gust (km/h)</th>
-          <th data-i18n="risk">Risk</th>
-        </tr>
-      </thead>
-      <tbody id="launchesBody"></tbody>
-    </table>
+    <div class="status-bar" role="status" aria-live="polite">
+      <div class="status-item"><span class="muted" data-i18n="totalLaunches">Total launches</span><strong id="statusLaunchCount">—</strong></div>
+      <div class="status-item"><span class="muted" data-i18n="lastSyncedLabel">Last synced</span><strong id="statusLastSynced">—</strong></div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th data-i18n="launch">Launch</th>
+            <th data-i18n="netUtc">NET (UTC)</th>
+            <th data-i18n="location">Location</th>
+            <th data-i18n="temperature">Temp (°C)</th>
+            <th data-i18n="windGust">Wind / Gust (km/h)</th>
+            <th data-i18n="cloudCover">Cloud (%)</th>
+            <th data-i18n="weatherStatus">Weather data</th>
+            <th data-i18n="risk">Risk</th>
+          </tr>
+        </thead>
+        <tbody id="launchesBody"></tbody>
+      </table>
+    </div>
 
     <h2 data-i18n="adminHeading">Admin panel (JWT login and ETL overview)</h2>
     <div class="card">
       <div class="row">
-        <input id="authUser" data-i18n-placeholder="usernamePlaceholder" placeholder="Username" value="admin" />
-        <input id="authPass" type="password" data-i18n-placeholder="passwordPlaceholder" placeholder="Password" value="admin123" />
-        <button onclick="loginUser()" data-i18n="login">Login</button>
-        <button onclick="registerAdmin()" data-i18n="registerAdmin">Register admin</button>
-        <button onclick="loadEtlRuns()" data-i18n="loadEtl">Load ETL logs</button>
-        <button onclick="triggerEtl()" data-i18n="triggerEtl">Run ETL cycle</button>
+        <input id="authUser" data-i18n-placeholder="usernamePlaceholder" placeholder="Username" autocomplete="username" />
+        <input id="authPass" type="password" data-i18n-placeholder="passwordPlaceholder" placeholder="Password" autocomplete="current-password" />
+        <button id="loginUser" data-i18n="login">Login</button>
+        <button id="registerAdmin" data-i18n="registerAdmin">Register admin</button>
+        <button id="loadEtlRuns" data-i18n="loadEtl">Load ETL logs</button>
+        <button id="triggerEtl" data-i18n="triggerEtl">Run ETL cycle</button>
       </div>
       <div id="authInfo" class="muted" data-i18n="authRequired">Not logged in. A JWT token with the admin role is required for /admin/etl/* routes.</div>
-      <pre id="adminOutput" class="muted" style="white-space: pre-wrap; margin-top: 10px;"></pre>
+      <div id="adminOutput" class="admin-output muted" aria-live="polite"></div>
     </div>
-  </div>
-
-  <script>
-    const API_BASE = "http://localhost:8000";
-    let jwtToken = null;
-    let dashboardData = null;
-    let healthState = { type: "checking" };
-    let authInfoState = null;
-
-    const translations = {
-      en: {
-        headerSubtitle: "- Launch analytics and launch pad weather",
-        healthChecking: "Checking API...",
-        launchesHeading: "Launches and wind risk assessment",
-        locationPlaceholder: "Filter by location (e.g. CA, Guiana)...",
-        refresh: "Refresh data",
-        launch: "Launch",
-        netUtc: "NET (UTC)",
-        location: "Location",
-        temperature: "Temp (°C)",
-        windGust: "Wind / Gust (km/h)",
-        risk: "Risk",
-        adminHeading: "Admin panel (JWT login and ETL overview)",
-        usernamePlaceholder: "Username",
-        passwordPlaceholder: "Password",
-        login: "Login",
-        registerAdmin: "Register admin",
-        loadEtl: "Load ETL logs",
-        triggerEtl: "Run ETL cycle",
-        authRequired: "Not logged in. A JWT token with the admin role is required for /admin/etl/* routes.",
-        pageTitle: "RocketStorm - Launches and Launch Pad Weather",
-        healthApiDb: "API: {status} | DB: {database}",
-        healthDegraded: "API degraded ({status})",
-        healthUnavailable: "API unavailable (cached view if available)",
-        lastSynced: "Last synced: {timestamp}",
-        totalLaunches: "Total launches",
-        launchesWithWeather: "With weather data",
-        averageWind: "Average wind",
-        maxWindGust: "Max wind gust",
-        noWeatherData: "No data",
-        riskLow: "low",
-        riskModerate: "moderate",
-        riskHigh: "high",
-        riskUnknown: "unknown",
-        authRegistered: "Registered and logged in as {username} ({role}).",
-        authLoggedIn: "Logged in as {username} ({role}).",
-        authLoginRequired: "Log in or register an admin user first.",
-        languageLabel: "Language"
-      },
-      bs: {
-        headerSubtitle: "- Analitika lansiranja i vremena na lansirnoj rampi",
-        healthChecking: "Provjera API-ja...",
-        launchesHeading: "Lansiranja i procjena rizika od vjetra",
-        locationPlaceholder: "Filtriraj po lokaciji (npr. CA, Guiana)...",
-        refresh: "Osvježi podatke",
-        launch: "Lansiranje",
-        netUtc: "NET (UTC)",
-        location: "Lokacija",
-        temperature: "Temp (°C)",
-        windGust: "Vjetar / Udari (km/h)",
-        risk: "Rizik",
-        adminHeading: "Admin panel (JWT prijava i ETL pregled)",
-        usernamePlaceholder: "Korisničko ime",
-        passwordPlaceholder: "Lozinka",
-        login: "Prijava",
-        registerAdmin: "Registruj admina",
-        loadEtl: "Učitaj ETL logove",
-        triggerEtl: "Pokreni ETL ciklus",
-        authRequired: "Niste prijavljeni. Za /admin/etl/* rute potreban je JWT token sa rolom admin.",
-        pageTitle: "RocketStorm - Lansiranja i Vrijeme na Rampi",
-        healthApiDb: "API: {status} | DB: {database}",
-        healthDegraded: "API degradiran ({status})",
-        healthUnavailable: "API nedostupan (keširani prikaz ako postoji)",
-        lastSynced: "Zadnja sinhronizacija: {timestamp}",
-        totalLaunches: "Ukupno lansiranja",
-        launchesWithWeather: "Sa vremenskim podacima",
-        averageWind: "Prosječan vjetar",
-        maxWindGust: "Maks. udar vjetra",
-        noWeatherData: "Nema podatka",
-        riskLow: "nizak",
-        riskModerate: "umjeren",
-        riskHigh: "visok",
-        riskUnknown: "nepoznat",
-        authRegistered: "Registrovan i prijavljen kao {username} ({role}).",
-        authLoggedIn: "Prijavljen kao {username} ({role}).",
-        authLoginRequired: "Prvo se prijavi ili registruj admin korisnika.",
-        languageLabel: "Jezik"
-      },
-      ca: {
-        headerSubtitle: "- Analítica de llanaments i meteorologia de la plataforma",
-        healthChecking: "Comprovant l'API...",
-        launchesHeading: "Llanaments i avaluació del risc per vent",
-        locationPlaceholder: "Filtra per ubicació (p. ex. CA, Guiana)...",
-        refresh: "Actualitza les dades",
-        launch: "Llanament",
-        netUtc: "NET (UTC)",
-        location: "Ubicació",
-        temperature: "Temp (°C)",
-        windGust: "Vent / Ratxes (km/h)",
-        risk: "Risc",
-        adminHeading: "Panell d'administració (inici de sessió JWT i resum ETL)",
-        usernamePlaceholder: "Nom d'usuari",
-        passwordPlaceholder: "Contrasenya",
-        login: "Inicia la sessió",
-        registerAdmin: "Registra l'administrador",
-        loadEtl: "Carrega els registres ETL",
-        triggerEtl: "Executa el cicle ETL",
-        authRequired: "No has iniciat la sessió. Cal un token JWT amb el rol d'administrador per a les rutes /admin/etl/*.",
-        pageTitle: "RocketStorm - Llanaments i meteorologia de la plataforma",
-        healthApiDb: "API: {status} | DB: {database}",
-        healthDegraded: "API degradada ({status})",
-        healthUnavailable: "API no disponible (vista emmagatzemada si està disponible)",
-        lastSynced: "Última sincronització: {timestamp}",
-        totalLaunches: "Llanaments totals",
-        launchesWithWeather: "Amb dades meteorològiques",
-        averageWind: "Vent mitjà",
-        maxWindGust: "Ratxa màxima",
-        noWeatherData: "Sense dades",
-        riskLow: "baix",
-        riskModerate: "moderat",
-        riskHigh: "alt",
-        riskUnknown: "desconegut",
-        authRegistered: "Registrat i amb sessió iniciada com a {username} ({role}).",
-        authLoggedIn: "Sessió iniciada com a {username} ({role}).",
-        authLoginRequired: "Inicia la sessió o registra primer un usuari administrador.",
-        languageLabel: "Idioma"
-      },
-      es: {
-        headerSubtitle: "- Analítica de lanzamientos y clima de la plataforma",
-        healthChecking: "Comprobando la API...",
-        launchesHeading: "Lanzamientos y evaluación del riesgo por viento",
-        locationPlaceholder: "Filtrar por ubicación (p. ej. CA, Guiana)...",
-        refresh: "Actualizar datos",
-        launch: "Lanzamiento",
-        netUtc: "NET (UTC)",
-        location: "Ubicación",
-        temperature: "Temp (°C)",
-        windGust: "Viento / Rachas (km/h)",
-        risk: "Riesgo",
-        adminHeading: "Panel de administración (inicio de sesión JWT y resumen ETL)",
-        usernamePlaceholder: "Usuario",
-        passwordPlaceholder: "Contraseña",
-        login: "Iniciar sesión",
-        registerAdmin: "Registrar administrador",
-        loadEtl: "Cargar registros ETL",
-        triggerEtl: "Ejecutar ciclo ETL",
-        authRequired: "No has iniciado sesión. Se necesita un token JWT con rol de administrador para las rutas /admin/etl/*.",
-        pageTitle: "RocketStorm - Lanzamientos y clima de la plataforma",
-        healthApiDb: "API: {status} | DB: {database}",
-        healthDegraded: "API degradada ({status})",
-        healthUnavailable: "API no disponible (vista en caché si existe)",
-        lastSynced: "Última sincronización: {timestamp}",
-        totalLaunches: "Lanzamientos totales",
-        launchesWithWeather: "Con datos meteorológicos",
-        averageWind: "Viento promedio",
-        maxWindGust: "Racha máxima",
-        noWeatherData: "Sin datos",
-        riskLow: "bajo",
-        riskModerate: "moderado",
-        riskHigh: "alto",
-        riskUnknown: "desconocido",
-        authRegistered: "Registrado y con sesion iniciada como {username} ({role}).",
-        authLoggedIn: "Sesion iniciada como {username} ({role}).",
-        authLoginRequired: "Inicia sesion o registra primero un usuario administrador.",
-        languageLabel: "Idioma"
-      },
-      it: {
-        headerSubtitle: "- Analisi dei lanci e meteo della piattaforma",
-        healthChecking: "Controllo API...",
-        launchesHeading: "Lanci e valutazione del rischio vento",
-        locationPlaceholder: "Filtra per località (es. CA, Guiana)...",
-        refresh: "Aggiorna dati",
-        launch: "Lancio",
-        netUtc: "NET (UTC)",
-        location: "Località",
-        temperature: "Temp (°C)",
-        windGust: "Vento / Raffiche (km/h)",
-        risk: "Rischio",
-        adminHeading: "Pannello amministratore (accesso JWT e panoramica ETL)",
-        usernamePlaceholder: "Nome utente",
-        passwordPlaceholder: "Password",
-        login: "Accedi",
-        registerAdmin: "Registra amministratore",
-        loadEtl: "Carica registri ETL",
-        triggerEtl: "Avvia ciclo ETL",
-        authRequired: "Accesso non effettuato. Per le route /admin/etl/* è necessario un token JWT con ruolo amministratore.",
-        pageTitle: "RocketStorm - Lanci e meteo della piattaforma",
-        healthApiDb: "API: {status} | DB: {database}",
-        healthDegraded: "API degradata ({status})",
-        healthUnavailable: "API non disponibile (vista in cache se disponibile)",
-        lastSynced: "Ultima sincronizzazione: {timestamp}",
-        totalLaunches: "Lanci totali",
-        launchesWithWeather: "Con dati meteo",
-        averageWind: "Vento medio",
-        maxWindGust: "Raffica massima",
-        noWeatherData: "Nessun dato",
-        riskLow: "basso",
-        riskModerate: "moderato",
-        riskHigh: "alto",
-        riskUnknown: "sconosciuto",
-        authRegistered: "Registrato e autenticato come {username} ({role}).",
-        authLoggedIn: "Autenticato come {username} ({role}).",
-        authLoginRequired: "Accedi o registra prima un utente amministratore.",
-        languageLabel: "Lingua"
-      }
-    };
-
-    let currentLanguage = "en";
-    try {
-      const savedLanguage = localStorage.getItem("rocketstorm-language");
-      if (savedLanguage && translations[savedLanguage]) currentLanguage = savedLanguage;
-    } catch {}
-
-    function t(key, params = {}) {
-      let text = translations[currentLanguage][key] ?? translations.en[key] ?? key;
-      Object.entries(params).forEach(([name, value]) => {
-        text = text.replaceAll(`{${name}}`, String(value));
-      });
-      return text;
-    }
-
-    function setLanguage(language) {
-      if (!translations[language]) return;
-      currentLanguage = language;
-      try {
-        localStorage.setItem("rocketstorm-language", language);
-      } catch {}
-      applyTranslations();
-      closeLanguageMenu();
-    }
-
-    function toggleLanguageMenu() {
-      const menu = document.getElementById("languageMenu");
-      const button = document.getElementById("languageButton");
-      const isOpen = !menu.hidden;
-      menu.hidden = isOpen;
-      button.setAttribute("aria-expanded", isOpen ? "false" : "true");
-    }
-
-    function closeLanguageMenu() {
-      const menu = document.getElementById("languageMenu");
-      const button = document.getElementById("languageButton");
-      menu.hidden = true;
-      button.setAttribute("aria-expanded", "false");
-    }
-
-    function applyTranslations() {
-      document.documentElement.lang = currentLanguage;
-      document.title = t("pageTitle");
-      document.querySelectorAll("[data-i18n]").forEach(el => {
-        el.textContent = t(el.dataset.i18n);
-      });
-      document.querySelectorAll("[data-i18n-placeholder]").forEach(el => {
-        el.placeholder = t(el.dataset.i18nPlaceholder);
-      });
-      document.getElementById("languageSelector").setAttribute("aria-label", t("languageLabel"));
-      document.getElementById("activeLanguageCode").textContent = currentLanguage.toUpperCase();
-      document.querySelectorAll("[data-lang]").forEach(el => {
-        const active = el.dataset.lang === currentLanguage;
-        el.classList.toggle("active", active);
-        if (active) {
-          el.setAttribute("aria-current", "true");
-        } else {
-          el.removeAttribute("aria-current");
-        }
-      });
-
-      if (healthState.type === "ok") {
-        document.getElementById("healthStatus").textContent =
-          t("healthApiDb", { status: healthState.status, database: healthState.database });
-      } else if (healthState.type === "degraded") {
-        document.getElementById("healthStatus").textContent =
-          t("healthDegraded", { status: healthState.statusCode });
-      } else if (healthState.type === "unavailable") {
-        document.getElementById("healthStatus").textContent = t("healthUnavailable");
-      } else {
-        document.getElementById("healthStatus").textContent = t("healthChecking");
-      }
-
-      if (authInfoState) {
-        document.getElementById("authInfo").textContent = t(authInfoState.key, authInfoState.params);
-      } else {
-        document.getElementById("authInfo").textContent = t("authRequired");
-      }
-
-      renderDashboard();
-    }
-
-    async function checkHealth() {
-      const el = document.getElementById("healthStatus");
-      try {
-        const r = await fetch(`${API_BASE}/health`);
-        const d = await r.json();
-        if (r.ok) {
-          healthState = { type: "ok", status: d.status, database: d.database };
-        } else {
-          healthState = { type: "degraded", statusCode: r.status };
-        }
-      } catch {
-        healthState = { type: "unavailable" };
-      }
-      applyTranslations();
-    }
-
-    async function loadDashboard() {
-      await checkHealth();
-      const loc = document.getElementById("locationFilter").value.trim();
-      const q = loc ? `?location=${encodeURIComponent(loc)}` : "";
-
-      const [sumRes, riskRes, launchesRes] = await Promise.all([
-        fetch(`${API_BASE}/api/v1/analytics/weather-summary`),
-        fetch(`${API_BASE}/api/v1/analytics/wind-risk`),
-        fetch(`${API_BASE}/api/v1/launches${q}`)
-      ]);
-
-      const sum = await sumRes.json();
-      const risk = await riskRes.json();
-      const launches = await launchesRes.json();
-      dashboardData = { sum, risk, launches };
-      renderDashboard();
-    }
-
-    function renderDashboard() {
-      if (!dashboardData) return;
-      const { sum, risk, launches } = dashboardData;
-      document.getElementById("lastSynced").textContent =
-        launches.last_synced_at ? t("lastSynced", { timestamp: launches.last_synced_at }) : "";
-      document.getElementById("summaryCards").innerHTML = `
-        <div class="card"><div class="muted">${t("totalLaunches")}</div><div class="val">${sum.total_launches ?? 0}</div></div>
-        <div class="card"><div class="muted">${t("launchesWithWeather")}</div><div class="val">${sum.launches_with_weather ?? 0}</div></div>
-        <div class="card"><div class="muted">${t("averageWind")}</div><div class="val">${sum.avg_wind_speed_kmh ?? "-"} km/h</div></div>
-        <div class="card"><div class="muted">${t("maxWindGust")}</div><div class="val">${sum.max_wind_gusts_kmh ?? "-"} km/h</div></div>
-      `;
-
-      const riskById = new Map((risk.items || []).map(x => [x.launch_id, x]));
-      const tbody = document.getElementById("launchesBody");
-      tbody.innerHTML = (launches.items || []).map(item => {
-        const rk = riskById.get(item.id) || { risk_level: "unknown", reasons: [] };
-        const windTxt = (item.wind_speed_10m != null || item.wind_gusts_10m != null)
-          ? `${item.wind_speed_10m ?? "-"} / ${item.wind_gusts_10m ?? "-"}`
-          : t("noWeatherData");
-        const riskLevel = ["low", "moderate", "high", "unknown"].includes(rk.risk_level)
-          ? t(`risk${rk.risk_level.charAt(0).toUpperCase()}${rk.risk_level.slice(1)}`)
-          : rk.risk_level;
-        return `
-          <tr>
-            <td><strong>${item.name}</strong></td>
-            <td>${item.net_utc ?? "-"}</td>
-            <td>${item.location_name ?? "-"}</td>
-            <td>${item.temperature_2m ?? "-"}</td>
-            <td>${windTxt}</td>
-            <td><span class="badge ${rk.risk_level}" title="${(rk.reasons || []).join(" ")}">${riskLevel}</span></td>
-          </tr>
-        `;
-      }).join("");
-    }
-
-    async function registerAdmin() {
-      const username = document.getElementById("authUser").value.trim();
-      const password = document.getElementById("authPass").value;
-      const r = await fetch(`${API_BASE}/api/v1/auth/register`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username, password, role: "admin" })
-      });
-      const d = await r.json();
-      if (r.ok && d.access_token) {
-        jwtToken = d.access_token;
-        authInfoState = {
-          key: "authRegistered",
-          params: { username: d.user.username, role: d.user.role }
-        };
-        applyTranslations();
-      } else {
-        document.getElementById("adminOutput").textContent = JSON.stringify(d, null, 2);
-      }
-    }
-
-    async function loginUser() {
-      const username = document.getElementById("authUser").value.trim();
-      const password = document.getElementById("authPass").value;
-      const r = await fetch(`${API_BASE}/api/v1/auth/login`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username, password })
-      });
-      const d = await r.json();
-      if (r.ok && d.access_token) {
-        jwtToken = d.access_token;
-        authInfoState = {
-          key: "authLoggedIn",
-          params: { username: d.user.username, role: d.user.role }
-        };
-        applyTranslations();
-      } else {
-        document.getElementById("adminOutput").textContent = JSON.stringify(d, null, 2);
-      }
-    }
-
-    async function loadEtlRuns() {
-      if (!jwtToken) {
-        document.getElementById("adminOutput").textContent = t("authLoginRequired");
-        return;
-      }
-      const r = await fetch(`${API_BASE}/api/v1/admin/etl/runs`, {
-        headers: { "Authorization": `Bearer ${jwtToken}` }
-      });
-      const d = await r.json();
-      document.getElementById("adminOutput").textContent = JSON.stringify(d, null, 2);
-    }
-
-    async function triggerEtl() {
-      if (!jwtToken) {
-        document.getElementById("adminOutput").textContent = t("authLoginRequired");
-        return;
-      }
-      const r = await fetch(`${API_BASE}/api/v1/admin/etl/run?launch_limit=3`, {
-        method: "POST",
-        headers: { "Authorization": `Bearer ${jwtToken}` }
-      });
-      const d = await r.json();
-      document.getElementById("adminOutput").textContent = JSON.stringify(d, null, 2);
-    }
-
-    document.addEventListener("click", event => {
-      if (!document.getElementById("languageSelector").contains(event.target)) {
-        closeLanguageMenu();
-      }
-    });
-
-    applyTranslations();
-    loadDashboard();
-  </script>
+  </main>
+  <main id="lab" hidden>
+    <div id="missionIntro" hidden lang="en" role="status"></div>
+    <dialog id="victory" aria-labelledby="victoryTitle" aria-describedby="reward flightReceipt tally">
+      <div id="burst" aria-hidden="true"></div>
+      <div class="prize" aria-hidden="true"></div>
+      <strong id="arrival"></strong>
+      <h2 id="victoryTitle" data-i18n="complete"></h2>
+      <div id="reward"></div>
+      <p id="flightReceipt"></p>
+      <div id="tally"></div>
+      <form method="dialog"><button autofocus data-i18n="resume"></button></form>
+    </dialog>
+    <h1 id="labTitle" data-i18n="lab">Launch Lab</h1>
+    <div role="tablist" aria-labelledby="labTitle">
+      <button role="tab" id="earth" aria-controls="lesson" aria-selected="true" tabindex="0" data-i18n="earth">Earth Orbit</button>
+      <button role="tab" id="lunar" aria-controls="lesson" aria-selected="false" tabindex="-1" data-i18n="lunar">Lunar</button>
+      <button role="tab" id="mars" aria-controls="lesson" aria-selected="false" tabindex="-1" data-i18n="mars">Mars / Deep Space</button>
+    </div>
+    <div id="lesson" role="tabpanel" aria-labelledby="earth" tabindex="0">
+      <section id="hangar">
+        <div class="brief"><strong id="quest"></strong><span id="stars"></span></div>
+        <div id="objectives"></div>
+        <fieldset id="kit">
+          <div class="fleet" id="fleet"></div>
+          <div class="kit-grid">
+            <div>
+              <div class="helpRow"><label for="cargo" data-i18n="cargo"></label><button type="button" data-guide="0">?</button></div>
+              <select id="cargo"></select>
+              <div class="helpRow"><label for="mass" data-i18n="mass"></label><button type="button" data-guide="1">?</button><output id="kg" for="mass"></output></div>
+              <input id="mass" type="range" min="50" max="30000" step="50" value="50">
+              <div class="helpRow"><label for="fuel" data-i18n="fuel"></label><button type="button" data-guide="3">?</button><output id="pct" for="fuel"></output></div>
+              <input id="fuel" type="range" min="0" max="100" value="75">
+            </div>
+            <div class="coach">
+              <strong data-i18n="scaleTitle"></strong>
+              <div id="bodies"></div>
+              <small class="muted" data-i18n="scaleNote"></small>
+            </div>
+          </div>
+        </fieldset>
+        <div id="advice" role="status"></div>
+        <details><summary><strong id="spec"></strong></summary><p id="purpose"></p></details>
+        <details><summary data-i18n="science"></summary><p data-i18n="physics"></p></details>
+        <div id="explain" role="tooltip" hidden></div>
+        <small class="muted" data-i18n="gameRule"></small>
+      </section>
+      <div class="slot" id="lab-globe-slot">
+        <div class="flight-view">
+          <div id="labGauge" hidden>
+            <svg viewBox="0 0 92 36" width="92" height="36" aria-hidden="true">
+              <g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <path d="M1 8H90 M-22 18H90 M11 28H90"/>
+              </g>
+              <path class="bolt" fill="#ffce65" d="M52 1 36 20H46L41 35 61 14H50Z"/>
+            </svg>
+            <span id="labGaugeText"></span>
+          </div>
+          <strong id="craft"></strong>
+          <div id="labStage"></div>
+          <div id="labReference" hidden data-i18n="labReference"></div>
+          <div id="labStatus" role="status"></div>
+          <div id="labHint" class="muted" data-i18n="labLoading"></div>
+        </div>
+        <div class="flight-panel">
+          <label for="labSite" data-i18n="labSite"></label>
+          <select id="labSite"></select>
+          <fieldset class="weather">
+            <legend><label><input id="labLive" type="checkbox"> <span data-i18n="labLive"></span></label></legend>
+            <div id="labManual">
+            <div class="muted" data-i18n="labWeather"></div>
+            <label for="labWind" data-i18n="labWind"></label>
+            <output id="labSpeed" for="labWind"></output>
+            <input id="labWind" type="range" min="0" max="60" value="12" aria-describedby="labDecision">
+            <label><input id="labStorm" type="checkbox"> <span data-i18n="labStorm"></span></label>
+            </div>
+            <div id="labReport" hidden>
+              <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>
+              <button type="button" id="labRefresh" data-i18n="labRefresh"></button>
+              <div id="labReading"></div>
+            </div>
+            <div id="labDecision" role="status"></div>
+          </fieldset>
+          <div id="preflight" role="status"></div>
+          <button id="labLaunch" disabled data-i18n="labLaunch"></button>
+          <h2 data-i18n="labAnalysis"></h2>
+          <p id="labBoost"></p>
+          <p id="labCorridor"></p>
+          <p data-i18n="labEurope"></p>
+          <p class="muted" data-i18n="labScale"></p>
+        </div>
+      </div>
+    </div>
+  </main>
 </body>
 </html>

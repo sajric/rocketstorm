@@ -437,14 +437,54 @@ def process_launch_batch(
     return launches_count, weather_count
 
 
+def fetch_launch_pages(
+    client: httpx.Client,
+    url: str,
+    params: dict[str, Any],
+    limiter: RateLimiter,
+    max_items: int,
+    max_retries: int,
+    backoff_base: float,
+) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    offset = 0
+    page_limit = min(100, max(1, max_items))
+
+    while len(items) < max_items:
+        payload = request_json_with_retry(
+            client=client,
+            url=url,
+            params={
+                **params,
+                "format": "json",
+                "limit": page_limit,
+                "offset": offset,
+            },
+            limiter=limiter,
+            max_retries=max_retries,
+            backoff_base=backoff_base,
+        )
+        page_items = payload.get("results") or []
+        if not isinstance(page_items, list) or not page_items:
+            break
+
+        items.extend(item for item in page_items if isinstance(item, dict))
+        offset += len(page_items)
+
+        if len(page_items) < page_limit or not payload.get("next"):
+            break
+
+    return items[:max_items]
+
+
 def run_etl_cycle(db_url: str, ll2_limiter: RateLimiter) -> None:
-    ll2_base = os.getenv("LL2_BASE_URL", "https://lldev.thespacedevs.com/2.2.0").rstrip("/")
+    ll2_base = os.getenv("LL2_BASE_URL", "https://ll.thespacedevs.com/2.2.0").rstrip("/")
     forecast_url = os.getenv("OPEN_METEO_FORECAST_URL", "https://api.open-meteo.com/v1/forecast")
     archive_url = os.getenv("OPEN_METEO_ARCHIVE_URL", "https://archive-api.open-meteo.com/v1/archive")
-    limit_per_run = env_int("ETL_LAUNCH_LIMIT", 5)
+    limit_per_run = env_int("ETL_LAUNCH_LIMIT", 100)
     include_history = env_bool("ETL_INCLUDE_HISTORY", True)
     history_days = max(1, env_int("ETL_HISTORY_DAYS", 365))
-    history_limit = env_int("ETL_HISTORY_LIMIT", 15)
+    history_limit = env_int("ETL_HISTORY_LIMIT", 1000)
     timeout_sec = env_float("HTTP_TIMEOUT_SECONDS", 15.0)
     max_retries = env_int("HTTP_MAX_RETRIES", 3)
     backoff_base = env_float("HTTP_BACKOFF_BASE", 1.5)
@@ -459,18 +499,19 @@ def run_etl_cycle(db_url: str, ll2_limiter: RateLimiter) -> None:
         conn.commit()
         try:
             with httpx.Client(timeout=timeout_sec) as client:
-                upcoming_payload = request_json_with_retry(
+                upcoming_items = fetch_launch_pages(
                     client=client,
                     url=f"{ll2_base}/launch/upcoming/",
-                    params={"limit": limit_per_run},
+                    params={},
                     limiter=ll2_limiter,
+                    max_items=limit_per_run,
                     max_retries=max_retries,
                     backoff_base=backoff_base,
                 )
                 up_l, up_w = process_launch_batch(
                     client=client,
                     conn=conn,
-                    items=upcoming_payload.get("results") or [],
+                    items=upcoming_items,
                     forecast_url=forecast_url,
                     archive_url=archive_url,
                     max_retries=max_retries,
@@ -483,22 +524,22 @@ def run_etl_cycle(db_url: str, ll2_limiter: RateLimiter) -> None:
                     now_utc = datetime.now(timezone.utc)
                     since_iso = (now_utc - timedelta(days=history_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
                     until_iso = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
-                    hist_payload = request_json_with_retry(
+                    hist_items = fetch_launch_pages(
                         client=client,
                         url=f"{ll2_base}/launch/previous/",
                         params={
-                            "limit": history_limit,
                             "net__gte": since_iso,
                             "net__lte": until_iso,
                         },
                         limiter=ll2_limiter,
+                        max_items=history_limit,
                         max_retries=max_retries,
                         backoff_base=backoff_base,
                     )
                     hist_l, hist_w = process_launch_batch(
                         client=client,
                         conn=conn,
-                        items=hist_payload.get("results") or [],
+                        items=hist_items,
                         forecast_url=forecast_url,
                         archive_url=archive_url,
                         max_retries=max_retries,

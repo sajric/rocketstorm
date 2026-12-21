@@ -178,11 +178,19 @@ def health() -> dict[str, Any]:
 
 
 @app.post("/api/v1/auth/register", status_code=status.HTTP_201_CREATED)
-def register(body: RegisterRequest) -> dict[str, Any]:
+def register(body: RegisterRequest, credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme)) -> dict[str, Any]:
+    if len(body.username.strip()) < 3:
+        raise HTTPException(status_code=422, detail="Invalid username.")
     pw_hash = hash_password(body.password)
     try:
         with get_conn() as conn:
             with conn.cursor() as cur:
+                if body.role == "admin":
+                    # Serialize first-admin setup across concurrent requests.
+                    cur.execute("LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE")
+                    cur.execute("SELECT 1 FROM users WHERE role = 'admin' LIMIT 1")
+                    if cur.fetchone():
+                        require_admin(get_current_user(credentials))
                 cur.execute(
                     """
                     INSERT INTO users (username, password_hash, role)
@@ -517,7 +525,7 @@ def list_etl_runs(
 
 @app.post("/api/v1/admin/etl/run", status_code=status.HTTP_202_ACCEPTED)
 def trigger_etl_run(
-    launch_limit: int = Query(default=3, ge=1, le=20),
+    launch_limit: int = Query(default=100, ge=1, le=500),
     _admin: dict[str, Any] = Depends(require_admin),
 ) -> dict[str, Any]:
     import subprocess
@@ -532,4 +540,4 @@ def trigger_etl_run(
         proc = subprocess.Popen([sys.executable, worker_script], env=env)
         return {"status": "triggered", "pid": proc.pid, "launch_limit": launch_limit}
 
-    return {"status": "accepted", "note": "Worker script nije direktno montiran u API kontejner; pokreni worker servis."}
+    raise HTTPException(status_code=503, detail="ETL worker unavailable.")

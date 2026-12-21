@@ -1,0 +1,55 @@
+name: rocketstorm-check
+x-config: &config
+  DATABASE_URL: postgresql://tester:test@db:5432/tester
+  LL2_BASE_URL: http://source:9999
+  OPEN_METEO_FORECAST_URL: http://source:9999/weather
+  OPEN_METEO_ARCHIVE_URL: http://source:9999/weather
+  ETL_RUN_ONCE: "true"
+  JWT_SECRET_KEY: isolated-test-signing-key-only-for-tests
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: tester
+      POSTGRES_PASSWORD: test
+    tmpfs:
+      - /var/lib/postgresql/data
+    volumes:
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "tester"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+  source:
+    image: python:3.12-slim
+    volumes:
+      - ./tests:/tests:ro
+    command: python /tests/source.py
+  api:
+    build: ./api
+    environment: *config
+    depends_on:
+      db:
+        condition: service_healthy
+      source:
+        condition: service_started
+    volumes:
+      - ./worker:/worker:ro
+      - ./tests:/tests:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 2s
+      timeout: 4s
+      retries: 15
+  web:
+    build: ./web
+    depends_on: [api]
+  worker:
+    build: ./worker
+    profiles: [import]
+    environment: *config
+    depends_on: [api, source]
+networks:
+  default:
+    internal: true
