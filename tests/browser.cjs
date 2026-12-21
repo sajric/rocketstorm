@@ -10,6 +10,12 @@ test("Launch Lab challenges, weather, translations and mobile layout", async () 
     const errors = [];
     page.on("pageerror", e => errors.push(e.message));
     await page.goto("http://localhost:8081", { waitUntil: "domcontentloaded" });
+    await page.waitForSelector("#dashboard");
+    assert(await page.isHidden("#adminDesk"));
+    assert(await page.isHidden("#loginForm"));
+    await page.click("#access");
+    assert(await page.isVisible("#loginForm"));
+    await page.click("#access");
     await page.click("#labButton");
     const ship = index => page.locator("#fleet button").nth(index).click();
     async function fly(stars, complete = false) {

@@ -16,6 +16,9 @@
       <button id="labButton" data-mode="lab" aria-pressed="false" data-i18n="lab">Launch Lab</button>
     </nav>
     <strong class="brand"><img src="./mark.svg" width="32" height="32" alt="">RocketStorm</strong>
+    <button id="access" aria-controls="loginForm" aria-expanded="false">
+      <span data-i18n="login">Login</span> / <span data-i18n="ui.Create account">Create account</span>
+    </button>
     <div id="languageSelector" class="language-selector" aria-label="Language">
       <button id="languageButton" type="button" class="language-button" aria-haspopup="menu" aria-expanded="false">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -39,7 +42,7 @@
       <div id="healthStatus" class="muted" data-i18n="healthChecking">Checking API...</div>
     </div>
     <section class="card" id="account">
-      <form class="row" id="loginForm">
+      <form class="row" id="loginForm" hidden>
         <input id="authUser" required minlength="3" maxlength="100" placeholder="Username" autocomplete="username" data-i18n-placeholder="usernamePlaceholder">
         <input id="authPass" required type="password" minlength="6" maxlength="128" placeholder="Password" autocomplete="current-password" data-i18n-placeholder="passwordPlaceholder">
         <button id="loginUser" data-i18n="login">Login</button>
@@ -71,14 +74,13 @@
         <div class="row"><button data-i18n="ui.Save">Save</button><button type="button" id="cancelEdit" data-i18n="ui.Cancel">Cancel</button><button type="button" id="deleteUser" data-i18n="ui.Deactivate">Deactivate</button></div>
       </form>
     </dialog>
-    <div id="protected" hidden>
+    <div id="dashboard" hidden>
       <form class="row card" id="period">
         <label><span data-i18n="ui.From">From</span> <input type="date" id="fromDate"></label>
         <label><span data-i18n="ui.Through">Through</span> <input type="date" id="toDate"></label>
         <label><span data-i18n="ui.Site">Site</span> <input list="sites" id="siteQuery" maxlength="255" data-i18n-placeholder="ui.All locations" placeholder="All locations"></label>
         <button data-i18n="ui.Apply">Apply</button><button type="button" id="allDates" data-i18n="ui.Clear">Clear</button>
       </form>
-      <section id="trends" class="card"></section>
       <small>Launches from <a href="https://thespacedevs.com/">The Space Devs</a>. Weather from <a href="https://open-meteo.com/">Open-Meteo</a> (CC BY 4.0), matched and aggregated by RocketStorm.</small>
     <section class="slot" id="analytics-globe-slot">
       <div id="globeCanvas" aria-hidden="true"></div>
@@ -92,6 +94,7 @@
       </div>
     </section>
     <div class="grid" id="summaryCards"></div>
+    <section id="trends" class="card"></section>
     <section id="outcomes"></section>
     <div class="analytics-grid" id="analyticsSummary"></div>
 

@@ -442,3 +442,9 @@ th { position: sticky; top: 0; background: #e3edf7; white-space: nowrap }
   #account, #period, #trends, #period label { min-width:0; overflow-wrap:anywhere }
   #identity { width:100% }
 }
+
+#access { color:var(--accent); background:var(--tint); padding:8px 14px; border-radius:20px }
+body[data-mode="lab"] #access, #account:has(#loginForm[hidden]):has(#signed[hidden]):has(#busy[hidden]):has(#notice:empty) { display:none }
+@media (max-width:680px) {
+  #access { order:2; margin-left:auto; font-size:14px }
+}

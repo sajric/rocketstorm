@@ -40,7 +40,9 @@ def schema(app):
     doc = get_openapi(title=app.title, version=app.version, routes=app.routes)
     for path, methods in doc["paths"].items():
         key = path.removeprefix("/api/v1")
-        desc, example = examples[key]
+        desc, example = examples[key.removeprefix("/public")]
+        if key.startswith("/public/"):
+            desc = "Guest access. " + desc
         for method, operation in methods.items():
             responses = operation["responses"]
             responses.pop("422", None)

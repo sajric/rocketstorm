@@ -69,7 +69,8 @@ async function fetchJson(url, timeoutMs = 7000) {
   try {
     const path=new URL(url);
     for (const [k,v] of filters) path.searchParams.set(k,v);
-    const response = await authorized(path, { signal: controller.signal });
+    if (!session) path.pathname = path.pathname.replace("/api/v1/", "/api/v1/public/");
+    const response = await (session ? authorized : fetch)(path, { signal: controller.signal });
     if (!response.ok) {
       console.warn(`Request failed (${response.status}): ${url}`);
       return null;
@@ -95,7 +96,7 @@ function summarizeLaunches(rows, lastSyncedAt, partial) {
   return { items, total_count: items.length, last_synced_at: lastSyncedAt, partial };
 }
 
-async function fetchAllLaunches() {
+async function fetchAllLaunches(version) {
   const pageSize = 200;
   const maxPages = 50;
   const items = [];
@@ -103,6 +104,7 @@ async function fetchAllLaunches() {
   let partial = false;
 
   for (let page = 0; page < maxPages; page++) {
+    if (version !== revision) break;
     const offset = page * pageSize;
     const response = await fetchJson(`${API_BASE}/api/v1/launches?limit=${pageSize}&offset=${offset}`);
     if (!response || !Array.isArray(response.items)) {
@@ -136,22 +138,21 @@ function formatTimestamp(value) {
 
 let revision=0;
 async function loadDashboard() {
-  if (!session) return;
   const version=++revision;
   checkHealth();
   const [sum, risk, launches, locations, orbits, series] = await Promise.all([
     fetchJson(`${API_BASE}/api/v1/analytics/weather-summary`),
     fetchJson(`${API_BASE}/api/v1/analytics/wind-risk`),
-    fetchAllLaunches(),
+    fetchAllLaunches(version),
     fetchJson(`${API_BASE}/api/v1/analytics/by-location`),
     fetchJson(`${API_BASE}/api/v1/analytics/orbits-breakdown`),
     fetchJson(API_BASE+"/api/v1/analytics/trends")
   ]);
 
-  if (!session || revision!==version) return;
+  if (revision!==version) return;
   chart(series);
   $("sites").replaceChildren(...(locations?.items??[]).map(r=>new Option(r.location_name,r.location_name)));
-  $("protected").hidden=false;
+  $("dashboard").hidden=false;
   dashboardData = { sum, risk, launches, locations, orbits, series };
   globe.update(dashboardData);
   renderDashboard();
@@ -280,8 +281,9 @@ let filters = new URLSearchParams();
 
 function signOut() {
   session = dashboardData = null;
-  $("protected").hidden = $("signed").hidden = $("adminDesk").hidden = true;
-  $("loginForm").hidden = false;
+  $("dashboard").hidden = $("signed").hidden = $("adminDesk").hidden = true;
+  $("access").hidden = false;
+  $("loginForm").hidden = true;
   $("adminPanel").replaceChildren();
   $("sites").replaceChildren();
   $("editAccount").close();
@@ -295,6 +297,7 @@ function signOut() {
   $("trends").replaceChildren();
   for (const tab of $("adminActions").children) tab.removeAttribute("aria-pressed");
   $("notice").textContent = "";
+  loadDashboard();
 }
 
 async function unpack(response) {
@@ -342,11 +345,21 @@ function action(fn) {
   };
 }
 
+$("access").onclick = () => {
+  const form = $("loginForm");
+  form.hidden = !form.hidden;
+  $("access").setAttribute("aria-expanded", String(!form.hidden));
+  if (!form.hidden) $("authUser").focus();
+  else form.reset();
+};
+
 $("loginForm").onsubmit = action(async event => {
   const data = await json(event.submitter?.id === "signup" ? "/auth/register" : "/auth/login",
     "POST",{username:$("authUser").value.trim(),password:$("authPass").value},false);
   $("loginForm").reset();
   session = data;
+  $("access").hidden = true;
+  $("access").setAttribute("aria-expanded", "false");
   $("identity").textContent = data.user.username+ " \u00b7 "+ui(data.user.role);
   $("loginForm").hidden = true;
   $("signed").hidden = false;
@@ -611,4 +624,5 @@ document.addEventListener("translationsapplied", renderTranslatedData);
 document.getElementById("locationFilter").addEventListener("input", renderDashboard);
 document.getElementById("loadDashboard").addEventListener("click", loadDashboard);
 applyTranslations();
-checkHealth();
+$("busy").hidden = false;
+loadDashboard().finally(() => { $("busy").hidden = pending > 0; });

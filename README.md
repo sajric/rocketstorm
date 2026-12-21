@@ -48,7 +48,7 @@ Create the first admin on an empty installation with `docker compose exec api py
 | GET | `/api/v1/auth/me`, `/api/v1/admin/etl/runs` |
 | POST | `/api/v1/admin/etl/run` |
 
-Additional routes include authentication refresh and logout, user management, trend summaries, usage statistics and per-source ETL run, results and history. Access analytics with an authenticated session. See the examples below and [full API examples](http://localhost:8000/docs).
+Additional routes include authentication refresh and logout, user management, trend summaries, usage statistics and per-source ETL run, results and history. Guests can open Analytics immediately. Read-only GET routes under `/api/v1/public/` serve `launches` with selected fields and `analytics/{weather-summary,wind-risk,by-location,orbits-breakdown,trends}`. The original routes still require a session. Sign in to save a preferred site. Administration requires an admin account. See the examples below and [full API examples](http://localhost:8000/docs).
 
 ## Tests
 
