@@ -72,3 +72,33 @@ test("Launch Lab challenges, weather, translations and mobile layout", async () 
     await browser.close();
   }
 });
+
+test("Guest wind chart distinguishes zero, missing hours and gaps between months", async () => {
+  const browser = await chromium.launch({ channel: "msedge" });
+  try {
+    const page = await browser.newPage({ viewport: { width: 375, height: 800 } });
+    await page.route("**/public/analytics/trends*", route => route.fulfill({
+      headers: { "Access-Control-Allow-Origin": "*" },
+      json: { items: [
+        {month:"2026-01", launches:5, wind:"0.0", missing_wind:0},
+        {month:"2026-02", launches:14, wind:"9.6", missing_wind:13},
+        {month:"2026-03", launches:3, wind:null, missing_wind:3},
+        {month:"2026-04", launches:1, wind:"7.2", missing_wind:0},
+        {month:"2026-06", launches:2, wind:"4.0", missing_wind:0}
+      ] }
+    }));
+    await page.goto("http://localhost:8081", { waitUntil: "domcontentloaded" });
+    const targets = page.locator("#trends [tabindex]");
+    await targets.first().focus();
+    assert.match(await page.innerText("#trends output"), /0 km\/h/);
+    await targets.nth(1).click();
+    assert.match(await page.innerText("#trends output"), /9.6 km\/h.*1\/14/);
+    await targets.nth(2).focus();
+    assert.match(await page.innerText("#trends output"), /—.*0\/3/);
+    assert.equal(await page.locator("#trends line").count(), 1);
+    assert.equal(await page.locator("#trends circle").count(), 4);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 375);
+  } finally {
+    await browser.close();
+  }
+});

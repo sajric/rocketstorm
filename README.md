@@ -20,6 +20,8 @@ This setup is intended for local development. Keep the published ports private a
 
 **Analytics** opens with a short globe rotation. Select a country or launch site, review weather coverage, wind risk and orbit counts, or search the table by location. The dashboard can page through up to 10,000 rows and shows the first 50 matching rows in the table. Failure and cancellation panels use separate groups. Cause labels are estimates from reported text and categories. A missing cancellation sample has no percentage.
 
+**Reading the monthly chart** — Blue bars use the left axis and count scheduled entries, including future missions. The right axis shows average wind at 10 m in km/h for the scheduled UTC hours. Select a month to see the number of available values divided by scheduled entries. A hollow dot means partial coverage. A gap means there is no value to plot. The date and site form filters the chart. Globe selections narrow the cards and launch table. Neither a high average nor a single forecast establishes the cause of a cancellation.
+
 **Launch Lab** has six sites, four rockets and three delivery challenges. Select a destination and use the info buttons to understand the mass, capacity and fuel objectives. Test manual wind and storm settings or enable current Open-Meteo conditions. A simulated launch requires adequate capacity and fuel, wind at or below 30 km/h and no thunderstorm. Missing live data blocks live mode. A completed delivery earns one star per destination when all objectives match. Stars reset on reload. The simulator never writes flights to PostgreSQL.
 
 The flight model, fuel limits and weather thresholds are educational game rules. Planet diameters use JPL mean radii. Flight paths, travel times and distances are illustrative. Globe.gl and Three.js load from jsDelivr. Launch Lab has a 2D fallback.
@@ -43,7 +45,7 @@ Create the first admin on an empty installation with `docker compose exec api py
 | --- | --- |
 | GET | `/health` |
 | GET | `/api/v1/launches`, `/api/v1/launches/{launch_id}` |
-| GET | `/api/v1/analytics/` followed by `weather-summary`, `wind-risk`, `by-location`, `reasons-breakdown` or `orbits-breakdown` |
+| GET | `/api/v1/analytics/` followed by `weather-summary`, `wind-risk`, `by-location`, `reasons-breakdown`, `orbits-breakdown` or `trends` |
 | POST | `/api/v1/auth/register`, `/api/v1/auth/login` |
 | GET | `/api/v1/auth/me`, `/api/v1/admin/etl/runs` |
 | POST | `/api/v1/admin/etl/run` |

@@ -507,31 +507,59 @@ function chart(data) {
   if (!data) { box.textContent=ui("Trend data unavailable"); return; }
   const points=data.items.filter(row=>row.month);
   const title=document.createElement("h2");
-  title.textContent=ui("Monthly launches and wind at liftoff (UTC)");
+  title.textContent=ui("trendTitle");
   box.append(title);
   if (!points.length) { box.append(ui("No matching launches.")); return; }
-  const max=Math.max(1,...points.map(row=>Math.max(row.launches,Number(row.wind))));
-  const step=Math.max(40,760/points.length);
-  const width=step*points.length+56;
-  const x=i=>48+step*(i+.5);
-  const y=v=>195-170*v/max;
-  const svg=document.createElement("div");
-  svg.className="plot";
-  const bars=points.map((row,i)=>{
-    const prev=points[i-1];
-    const line=prev?.wind!=null && row.wind!=null ? '<line stroke="#ad381d" stroke-width="3" x1="'+x(i-1)+'" y1="'+y(prev.wind)+'" x2="'+x(i)+'" y2="'+y(row.wind)+'"/>' : "";
-    const dot=row.wind==null?"":'<circle fill="#ad381d" cx="'+x(i)+'" cy="'+y(row.wind)+'" r="5"/>';
-    return '<g><title>'+escapeHtml(row.month+ " \u00b7 "+row.launches+" "+ui("launches")+" / "+(row.wind??"\u2014")+" km/h")+'</title>'+
-      '<rect rx="4" fill="#227cb4" x="'+(x(i)-13)+'" width="26" y="'+y(row.launches)+'" height="'+(195-y(row.launches))+'"/>'+
-      '<text font-size="12" transform="translate('+x(i)+',210) rotate(45)">'+escapeHtml(row.month)+'</text></g>'+line+dot;
+  const peak = key => Math.max(4, Math.ceil(Math.max(...points.map(p => Number(p[key]))) / 4) * 4);
+  const countMax = peak("launches"), windMax = peak("wind");
+  const step = Math.max(46, 810 / points.length);
+  const width = step * points.length + 88;
+  const x = i => 44 + step * (i + .5);
+  const y = (v, max) => 184 - 160 * v / max;
+  const format = n => Number(n).toLocaleString(currentLanguage, {maximumFractionDigits:1});
+  const sample = row => (row.launches - row.missing_wind) + "/" + row.launches;
+  const speed = row => row.wind == null ? "—" : format(row.wind) + " km/h";
+  const label = row => [row.month, row.launches + " " + ui("launches"), speed(row),
+    ui("Coverage") + " " + sample(row)].join("  ·  ");
+  const legend = document.createElement("div");
+  legend.className = "trendLegend";
+  for (const text of [ui("launches"), ui("wind") + " (km/h)"]) {
+    legend.append(Object.assign(document.createElement("strong"), {textContent:text}));
+  }
+  const graph = document.createElement("div");
+  graph.className = "plot";
+  const grid = [0,.25,.5,.75,1].map(k => {
+    const h = y(k,1);
+    return `<path d="M37 ${h} H${width-37}" stroke="#c6d9e7"/>
+      <text x="29" y="${h+4}" text-anchor="end" fill="#115f98">${k*countMax}</text>
+      <text x="${width-29}" y="${h+4}" fill="#a23c13">${k*windMax}</text>`;
+  }).join("");
+  const bars = [], lines = [], dots = [], targets = [];
+  points.forEach((row,i) => {
+    const cx = x(i), top = y(row.launches,countMax), cy = y(row.wind,windMax);
+    const prev = points[i-1];
+    bars.push(`<rect x="${cx-14}" y="${top}" width="28" height="${184-top}" rx="4" fill="#80bee6"/>
+      <text transform="translate(${cx-13},200) rotate(37)" fill="#334d68">${escapeHtml(row.month)}</text>`);
+    if (row.wind != null) {
+      const month = s => Number(s.slice(0,4))*12 + Number(s.slice(5));
+      if (prev?.wind != null && month(row.month) === month(prev.month)+1) {
+        lines.push(`<line x1="${x(i-1)}" y1="${y(prev.wind,windMax)}" x2="${cx}" y2="${cy}" stroke="#b94413" stroke-width="3"/>`);
+      }
+      dots.push(`<circle cx="${cx}" cy="${cy}" r="5" stroke="#a5360a" stroke-width="2.5" fill="${row.missing_wind ? "white" : "#eb6829"}"/>`);
+    }
+    targets.push(`<rect tabindex="0" role="img" aria-label="${escapeHtml(label(row))}" x="${cx-step/2}" width="${step}" y="8" height="230" fill="transparent"/>`);
   });
-  svg.innerHTML='<svg role="img" aria-label="'+escapeHtml(title.textContent)+'" height="270" width="'+width+'">'+
-    [0,.5,1].map(k=>'<text x="0" y="'+y(k*max)+'">'+(max*k).toFixed(1)+'</text><path d="M45 '+y(k*max)+' H'+width+'" stroke="#bcd4e3"/>').join("")+bars.join("")+'</svg>';
-  box.append(ui("Blue bars: launch count. Orange line: mean wind (km/h). Missing samples leave gaps."),svg);
+  graph.innerHTML = `<svg width="${width}" height="244" font-size="12">${[...grid,...bars,...lines,...dots,...targets].join("")}</svg>`;
+  const readout = document.createElement("output");
+  readout.textContent = label(points.filter(p => p.wind != null && !p.missing_wind).at(-1) || points.at(-1));
+  graph.querySelectorAll("[tabindex]").forEach((el,i) => {
+    const show = () => { readout.textContent = label(points[i]); };
+    for (const event of ["pointerenter","focus","click"]) el.addEventListener(event, show);
+  });
+  box.append(ui("trendHelp"),legend,graph,readout);
   const details=document.createElement("details");
-  const missing=points.filter(row=>row.missing_wind).map(r=>r.month).join(", ");
-  details.append(Object.assign(document.createElement("summary"),{textContent:ui("Missing wind data")+": "+(missing||ui("none"))}),
-    table(points,["month","launches","wind","missing_wind"]));
+  details.append(Object.assign(document.createElement("summary"),{textContent:ui("Coverage")}),
+    table(points.map(row=>({...row,wind:speed(row),Coverage:sample(row)})),["month","launches","wind","Coverage","missing_wind"]));
   box.append(details);
 }
 

@@ -42,7 +42,7 @@ function summarize(data, matches) {
   let weather = 0;
   for (const row of items) {
     const name = row.location_name;
-    const orbit = row.orbit_name?.trim() || "Low Earth Orbit (LEO)";
+    const orbit = row.orbit_name?.trim() || t("ui.unknown");
     locations.set(name, (locations.get(name) ?? 0) + 1);
     orbits.set(orbit, (orbits.get(orbit) ?? 0) + 1);
     counts[risks.get(row.id) ?? "unknown"]++;
