@@ -32,6 +32,11 @@ function renderTranslatedData() {
     document.getElementById("healthStatus").textContent = t("healthChecking");
   }
 
+  if (healthState.replica && healthState.replica.status !== "disabled") {
+    const {status, lag_bytes} = healthState.replica;
+    const label = status === "streaming" ? t("replicaLive") : t("replicaFallback");
+    $("healthStatus").append(" · " + label + (lag_bytes == null ? "" : " (" + lag_bytes + " B)"));
+  }
   if (healthState.sources) {
     const status = Object.entries(healthState.sources).map(([key,v]) =>
       ui(key) + " / " + ui(v.latest || "unknown")).join("  |  ");
@@ -53,7 +58,7 @@ async function checkHealth() {
     const r = await fetch(`${API_BASE}/health`, { signal: AbortSignal.timeout(7000) });
     const d = await r.json();
     if (r.ok) {
-      healthState = { type: "ok", status: d.status, database: d.database, sources: d.sources };
+      healthState = { type: "ok", status: d.status, database: d.database, replica: d.replica, sources: d.sources };
     } else {
       healthState = { type: "degraded", statusCode: r.status };
     }
