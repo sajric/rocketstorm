@@ -1,119 +1,48 @@
-﻿from datetime import datetime, timedelta, timezone
-import hashlib
-import hmac
+from contextlib import asynccontextmanager
+from datetime import date
 import os
-import secrets
 from typing import Any, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Query, status
+from fastapi import APIRouter, FastAPI, Depends, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-import jwt
-import psycopg
-from psycopg.rows import dict_row
-from pydantic import BaseModel, Field
-
-app = FastAPI(title="RocketStorm API", version="0.2.0")
-bearer_scheme = HTTPBearer(auto_error=False)
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+from accounts import current, admin, router
+from database import get_conn, startup, pool
+import monitor
+import examples
+import jobs
 
 
-def get_db_url() -> str:
-    db_url = os.getenv("DATABASE_URL")
-    if not db_url:
-        raise RuntimeError("DATABASE_URL nije postavljen.")
-    return db_url
+@asynccontextmanager
+async def lifespan(app):
+    startup()
+    yield
+    pool.close()
 
 
-def get_conn():
-    return psycopg.connect(get_db_url(), connect_timeout=3, row_factory=dict_row)
+app = FastAPI(title="RocketStorm API", version="0.3.0", lifespan=lifespan)
+app.add_middleware(CORSMiddleware,
+                   allow_origins=os.getenv("UI_ORIGINS", "http://localhost:8081,http://127.0.0.1:8081").split(","),
+                   allow_methods=["GET", "POST", "PUT", "DELETE"],
+                   allow_headers=["Content-Type", "Authorization"], expose_headers=["X-Request-ID"])
+monitor.configure(app)
+app.include_router(router)
+app.include_router(jobs.router)
+app.get("/health", tags=["Monitoring"])(monitor.health)
+app.get("/api/v1/admin/usage", dependencies=[Depends(admin)])(monitor.usage)
+analytics = APIRouter(dependencies=[Depends(current)], tags=["Launch analytics"])
 
 
-def get_jwt_secret() -> str:
-    return os.getenv("JWT_SECRET_KEY", "change_this_secret_in_production")
-
-
-def get_jwt_algorithm() -> str:
-    return os.getenv("JWT_ALGORITHM", "HS256")
-
-
-def get_jwt_expire_minutes() -> int:
-    raw = os.getenv("JWT_EXPIRE_MINUTES", "60")
-    try:
-        return max(1, int(raw))
-    except ValueError:
-        return 60
-
-
-def hash_password(password: str) -> str:
-    salt = secrets.token_hex(16)
-    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 100_000).hex()
-    return f"{salt}${digest}"
-
-
-def verify_password(password: str, stored_hash: str) -> bool:
-    try:
-        salt, expected_hex = stored_hash.split("$", 1)
-    except ValueError:
-        return False
-    actual_hex = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 100_000).hex()
-    return hmac.compare_digest(actual_hex, expected_hex)
-
-
-def create_access_token(user_id: int, username: str, role: str) -> str:
-    now = datetime.now(timezone.utc)
-    payload = {
-        "sub": str(user_id),
-        "username": username,
-        "role": role,
-        "iat": int(now.timestamp()),
-        "exp": int((now + timedelta(minutes=get_jwt_expire_minutes())).timestamp()),
-    }
-    return jwt.encode(payload, get_jwt_secret(), algorithm=get_jwt_algorithm())
-
-
-def get_current_user(
-    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
-) -> dict[str, Any]:
-    if credentials is None or not credentials.credentials:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Nedostaje Bearer token.")
-    try:
-        payload = jwt.decode(
-            credentials.credentials,
-            get_jwt_secret(),
-            algorithms=[get_jwt_algorithm()],
-        )
-    except jwt.PyJWTError:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Neispravan ili istekao token.")
-    return {
-        "id": int(payload.get("sub", 0)),
-        "username": payload.get("username"),
-        "role": payload.get("role", "user"),
-    }
-
-
-def require_admin(current_user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
-    if current_user.get("role") != "admin":
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Potrebna je admin uloga.")
-    return current_user
-
-
-class RegisterRequest(BaseModel):
-    username: str = Field(min_length=3, max_length=100)
-    password: str = Field(min_length=6, max_length=128)
-    role: Literal["user", "admin"] = "user"
-
-
-class LoginRequest(BaseModel):
-    username: str
-    password: str
+class Filters:
+    def __init__(self, start: date | None = None, end: date | None = None,
+                 site: str | None = Query(None, max_length=255)):
+        if start and end and start > end:
+            raise HTTPException(400, "Start date must precede end date.")
+        self.args = (start, start, end, end, site, site)
+        self.sql = """WITH launches AS (
+            SELECT * FROM public.launches WHERE
+            (%s::date IS NULL OR net_utc >= %s::date) AND
+            (%s::date IS NULL OR net_utc < %s::date + 1) AND
+            (%s::text IS NULL OR location_name = %s)) """
 
 
 def compute_wind_risk(
@@ -162,83 +91,12 @@ def compute_wind_risk(
     return level, reasons
 
 
-@app.get("/health")
-def health() -> dict[str, Any]:
-    try:
-        with get_conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute("SELECT 1 AS ok;")
-                cur.fetchone()
-        return {"status": "ok", "service": "rocketstorm-api", "database": "reachable"}
-    except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail={"status": "degraded", "database": "unreachable", "error": str(exc)},
-        )
-
-
-@app.post("/api/v1/auth/register", status_code=status.HTTP_201_CREATED)
-def register(body: RegisterRequest, credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme)) -> dict[str, Any]:
-    if len(body.username.strip()) < 3:
-        raise HTTPException(status_code=422, detail="Invalid username.")
-    pw_hash = hash_password(body.password)
-    try:
-        with get_conn() as conn:
-            with conn.cursor() as cur:
-                if body.role == "admin":
-                    # Serialize first-admin setup across concurrent requests.
-                    cur.execute("LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE")
-                    cur.execute("SELECT 1 FROM users WHERE role = 'admin' LIMIT 1")
-                    if cur.fetchone():
-                        require_admin(get_current_user(credentials))
-                cur.execute(
-                    """
-                    INSERT INTO users (username, password_hash, role)
-                    VALUES (%s, %s, %s)
-                    RETURNING id, username, role, created_at;
-                    """,
-                    (body.username.strip(), pw_hash, body.role),
-                )
-                user = cur.fetchone()
-            conn.commit()
-    except psycopg.errors.UniqueViolation:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Korisničko ime već postoji.")
-
-    token = create_access_token(user["id"], user["username"], user["role"])
-    return {"access_token": token, "token_type": "bearer", "user": user}
-
-
-@app.post("/api/v1/auth/login")
-def login(body: LoginRequest) -> dict[str, Any]:
-    with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                "SELECT id, username, password_hash, role FROM users WHERE username = %s;",
-                (body.username.strip(),),
-            )
-            user = cur.fetchone()
-
-    if not user or not verify_password(body.password, user["password_hash"]):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Pogrešno korisničko ime ili lozinka.")
-
-    token = create_access_token(user["id"], user["username"], user["role"])
-    return {
-        "access_token": token,
-        "token_type": "bearer",
-        "user": {"id": user["id"], "username": user["username"], "role": user["role"]},
-    }
-
-
-@app.get("/api/v1/auth/me")
-def me(current_user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
-    return {"user": current_user}
-
-
-@app.get("/api/v1/launches")
+@analytics.get("/api/v1/launches")
 def list_launches(
+    filters: Filters = Depends(),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
-    location: str | None = Query(default=None),
+    location: str | None = Query(default=None, max_length=255),
     has_weather: bool | None = Query(default=None),
     period: Literal["all", "past", "upcoming"] = Query(default="all"),
 ) -> dict[str, Any]:
@@ -284,7 +142,7 @@ def list_launches(
             w.cloud_cover,
             w.source_endpoint
         FROM launches l
-        LEFT JOIN launch_weather w ON w.launch_id = l.id
+        LEFT JOIN launch_weather w ON w.launch_id = l.id AND w.hour_utc = date_trunc('hour', l.net_utc)
         {where_sql}
         ORDER BY l.net_utc DESC NULLS LAST, l.id DESC
         LIMIT %s OFFSET %s;
@@ -292,7 +150,7 @@ def list_launches(
 
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(query, params)
+            cur.execute(filters.sql + query, (*filters.args, *params))
             rows = cur.fetchall()
             cur.execute("SELECT MAX(fetched_at) AS last_synced_at FROM launches;")
             meta = cur.fetchone()
@@ -306,7 +164,7 @@ def list_launches(
     }
 
 
-@app.get("/api/v1/launches/{launch_id}")
+@analytics.get("/api/v1/launches/{launch_id}")
 def get_launch(launch_id: int) -> dict[str, Any]:
     query = """
         SELECT
@@ -334,7 +192,7 @@ def get_launch(launch_id: int) -> dict[str, Any]:
             w.source_endpoint,
             w.fetched_at AS weather_fetched_at
         FROM launches l
-        LEFT JOIN launch_weather w ON w.launch_id = l.id
+        LEFT JOIN launch_weather w ON w.launch_id = l.id AND w.hour_utc = date_trunc('hour', l.net_utc)
         WHERE l.id = %s;
     """
     with get_conn() as conn:
@@ -347,8 +205,8 @@ def get_launch(launch_id: int) -> dict[str, Any]:
     return row
 
 
-@app.get("/api/v1/analytics/weather-summary")
-def analytics_weather_summary() -> dict[str, Any]:
+@analytics.get("/api/v1/analytics/weather-summary")
+def analytics_weather_summary(filters: Filters = Depends()) -> dict[str, Any]:
     query = """
         SELECT
             COUNT(l.id) AS total_launches,
@@ -362,17 +220,17 @@ def analytics_weather_summary() -> dict[str, Any]:
             ROUND(AVG(w.cloud_cover)::numeric, 2) AS avg_cloud_cover_pct,
             MAX(w.fetched_at) AS last_weather_fetched_at
         FROM launches l
-        LEFT JOIN launch_weather w ON w.launch_id = l.id;
+        LEFT JOIN launch_weather w ON w.launch_id = l.id AND w.hour_utc = date_trunc('hour', l.net_utc);
     """
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(query)
+            cur.execute(filters.sql + query, filters.args)
             summary = cur.fetchone()
     return summary or {}
 
 
-@app.get("/api/v1/analytics/wind-risk")
-def analytics_wind_risk() -> dict[str, Any]:
+@analytics.get("/api/v1/analytics/wind-risk")
+def analytics_wind_risk(filters: Filters = Depends()) -> dict[str, Any]:
     query = """
         SELECT
             l.id AS launch_id,
@@ -383,12 +241,12 @@ def analytics_wind_risk() -> dict[str, Any]:
             w.wind_gusts_10m,
             w.precipitation
         FROM launches l
-        LEFT JOIN launch_weather w ON w.launch_id = l.id
+        LEFT JOIN launch_weather w ON w.launch_id = l.id AND w.hour_utc = date_trunc('hour', l.net_utc)
         ORDER BY l.net_utc DESC NULLS LAST, l.id DESC;
     """
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(query)
+            cur.execute(filters.sql + query, filters.args)
             rows = cur.fetchall()
 
     items: list[dict[str, Any]] = []
@@ -401,8 +259,8 @@ def analytics_wind_risk() -> dict[str, Any]:
     return {"summary_counts": counts, "items": items}
 
 
-@app.get("/api/v1/analytics/by-location")
-def analytics_by_location() -> dict[str, Any]:
+@analytics.get("/api/v1/analytics/by-location")
+def analytics_by_location(filters: Filters = Depends()) -> dict[str, Any]:
     query = """
         SELECT
             COALESCE(l.location_name, 'Unknown Location') AS location_name,
@@ -416,20 +274,20 @@ def analytics_by_location() -> dict[str, Any]:
             ROUND(MAX(w.wind_gusts_10m)::numeric, 2) AS max_wind_gusts_kmh,
             ROUND(AVG(w.cloud_cover)::numeric, 2) AS avg_cloud_cover_pct
         FROM launches l
-        LEFT JOIN launch_weather w ON w.launch_id = l.id
+        LEFT JOIN launch_weather w ON w.launch_id = l.id AND w.hour_utc = date_trunc('hour', l.net_utc)
         GROUP BY COALESCE(l.location_name, 'Unknown Location'), COALESCE(l.pad_name, 'Unknown Pad')
         ORDER BY launches_count DESC, location_name ASC;
     """
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(query)
+            cur.execute(filters.sql + query, filters.args)
             rows = cur.fetchall()
 
     return {"count": len(rows), "items": rows}
 
 
-@app.get("/api/v1/analytics/reasons-breakdown")
-def analytics_reasons_breakdown() -> dict[str, Any]:
+@analytics.get("/api/v1/analytics/reasons-breakdown")
+def analytics_reasons_breakdown(filters: Filters = Depends()) -> dict[str, Any]:
     query = """
         SELECT
             COALESCE(NULLIF(TRIM(reason_category), ''), 'unknown') AS category,
@@ -440,7 +298,7 @@ def analytics_reasons_breakdown() -> dict[str, Any]:
     """
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(query)
+            cur.execute(filters.sql + query, filters.args)
             rows = cur.fetchall()
 
     total = sum(int(r["count"]) for r in rows)
@@ -476,19 +334,19 @@ def analytics_reasons_breakdown() -> dict[str, Any]:
     }
 
 
-@app.get("/api/v1/analytics/orbits-breakdown")
-def analytics_orbits_breakdown() -> dict[str, Any]:
+@analytics.get("/api/v1/analytics/orbits-breakdown")
+def analytics_orbits_breakdown(filters: Filters = Depends()) -> dict[str, Any]:
     query = """
         SELECT
-            COALESCE(NULLIF(TRIM(orbit_name), ''), 'Low Earth Orbit (LEO)') AS orbit_name,
+            COALESCE(NULLIF(TRIM(orbit_name), ''), 'Unknown') AS orbit_name,
             COUNT(*) AS count
         FROM launches
-        GROUP BY COALESCE(NULLIF(TRIM(orbit_name), ''), 'Low Earth Orbit (LEO)')
+        GROUP BY COALESCE(NULLIF(TRIM(orbit_name), ''), 'Unknown')
         ORDER BY count DESC, orbit_name ASC;
     """
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(query)
+            cur.execute(filters.sql + query, filters.args)
             rows = cur.fetchall()
 
     total = sum(int(r["count"]) for r in rows)
@@ -503,41 +361,19 @@ def analytics_orbits_breakdown() -> dict[str, Any]:
     return {"total_launches": total, "items": items}
 
 
-@app.get("/api/v1/admin/etl/runs")
-def list_etl_runs(
-    limit: int = Query(default=20, ge=1, le=100),
-    _admin: dict[str, Any] = Depends(require_admin),
-) -> dict[str, Any]:
-    with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT id, started_at, finished_at, status, launches_upserted, weather_upserted, error_message
-                FROM etl_runs
-                ORDER BY id DESC
-                LIMIT %s;
-                """,
-                (limit,),
-            )
-            rows = cur.fetchall()
-    return {"count": len(rows), "items": rows}
+@analytics.get("/api/v1/analytics/trends")
+def trends(filters: Filters = Depends()):
+    """UTC months with launch counts, missing weather samples and mean 10 m wind in km/h."""
+    with get_conn() as db:
+        rows = db.execute(filters.sql + """
+            SELECT to_char(l.net_utc,'YYYY-MM') AS month, count(*) AS launches,
+                   count(*)-count(w.wind_speed_10m) AS missing_wind,
+                   round(avg(w.wind_speed_10m)::numeric,1) AS wind
+            FROM launches l LEFT JOIN launch_weather w ON w.launch_id=l.id
+              AND w.hour_utc=date_trunc('hour',l.net_utc)
+            GROUP BY 1 ORDER BY 1""", filters.args).fetchall()
+        return {"items": rows, "sources": monitor.sources(db)}
 
 
-@app.post("/api/v1/admin/etl/run", status_code=status.HTTP_202_ACCEPTED)
-def trigger_etl_run(
-    launch_limit: int = Query(default=100, ge=1, le=500),
-    _admin: dict[str, Any] = Depends(require_admin),
-) -> dict[str, Any]:
-    import subprocess
-    import sys
-
-    env = os.environ.copy()
-    env["ETL_RUN_ONCE"] = "true"
-    env["ETL_LAUNCH_LIMIT"] = str(launch_limit)
-
-    worker_script = "/worker/main.py" if os.path.exists("/worker/main.py") else None
-    if worker_script:
-        proc = subprocess.Popen([sys.executable, worker_script], env=env)
-        return {"status": "triggered", "pid": proc.pid, "launch_limit": launch_limit}
-
-    raise HTTPException(status_code=503, detail="ETL worker unavailable.")
+app.include_router(analytics)
+app.openapi = lambda: examples.schema(app)

@@ -69,7 +69,16 @@ export function createLaunchLab() {
         latitude: site.lat, longitude: site.lng, current: "wind_speed_10m,weather_code",
         wind_speed_unit: "kmh", timeformat: "unixtime"
       });
-      const response = await fetch(url, { signal: controller.signal, cache: "no-store" });
+      let response;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          response = await fetch(url, { signal: controller.signal, cache: "no-store" });
+          if (response.status < 500 && response.status !== 429) break;
+        } catch (error) {
+          if (controller.signal.aborted || attempt === 2) throw error;
+        }
+        if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 400 * 2 ** attempt));
+      }
       if (!response.ok) throw new Error("Weather unavailable");
       const { current, current_units } = await response.json();
       if (request !== controller) return;

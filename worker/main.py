@@ -1,5 +1,6 @@
 ﻿from datetime import datetime, timedelta, timezone
 import os
+import json
 import time
 from typing import Any
 import httpx
@@ -56,7 +57,7 @@ def extract_orbit_and_mission(item: dict[str, Any]) -> tuple[str | None, str | N
         elif "geo" in combined or "gto" in combined:
             orbit_name = "Geostationary / GTO"
         else:
-            orbit_name = "Low Earth Orbit (LEO)"
+            orbit_name = "Unknown"
 
     return orbit_name, mission_type
 
@@ -88,19 +89,6 @@ def classify_reason(
     if any(k in issue_haystack for k in weather_keywords) or (is_disrupted and any(k in full_haystack for k in weather_keywords)):
         return "weather", detail_text or status_name or "Weather-related disruption"
 
-    if is_disrupted and weather_sample:
-        wind = weather_sample.get("wind_speed_10m")
-        gusts = weather_sample.get("wind_gusts_10m")
-        precip = weather_sample.get("precipitation")
-        severe_wx = (
-            (wind is not None and wind >= 35.0)
-            or (gusts is not None and gusts >= 50.0)
-            or (precip is not None and precip >= 1.5)
-        )
-        if severe_wx and not any(k in full_haystack for k in technical_keywords):
-            extra = detail_text or f"Elevated wind/gusts/precip during {abbrev or status_name}"
-            return "weather", extra
-
     if is_disrupted:
         if any(k in full_haystack for k in technical_keywords):
             return "technical", detail_text or status_name or "Technical / vehicle issue"
@@ -119,23 +107,26 @@ def classify_reason(
     return "unknown", status_name or None
 
 
-class RateLimiter:
-    def __init__(self, max_requests_per_hour: int) -> None:
-        self.max_requests = max(1, max_requests_per_hour)
-        self.timestamps: list[float] = []
+def log(**fields):
+    print(json.dumps({"request_id": os.getenv("REQUEST_ID", "scheduled"), **fields}), flush=True)
 
-    def wait_for_slot(self) -> None:
-        now = time.monotonic()
-        window_seconds = 3600.0
-        self.timestamps = [t for t in self.timestamps if now - t < window_seconds]
-        if len(self.timestamps) >= self.max_requests:
-            oldest = self.timestamps[0]
-            sleep_for = max(0.0, window_seconds - (now - oldest) + 0.1)
-            print(f"[rate-limit] Dostignut limit ({self.max_requests}/sat). Čekam {sleep_for:.1f}s...")
-            time.sleep(sleep_for)
-            now = time.monotonic()
-            self.timestamps = [t for t in self.timestamps if now - t < window_seconds]
-        self.timestamps.append(now)
+
+class RateLimiter:
+    def __init__(self, maximum):
+        self.maximum = max(1, maximum)
+
+    def wait_for_slot(self):
+        # Share the provider quota across scheduled and manually started processes.
+        while True:
+            with psycopg.connect(os.environ["DATABASE_URL"], connect_timeout=5) as db:
+                db.execute("LOCK TABLE ll_requests IN EXCLUSIVE MODE")
+                db.execute("DELETE FROM ll_requests WHERE at <= now()-interval '1 hour'")
+                count, delay = db.execute("""SELECT count(*),
+                    extract(epoch FROM min(at)+interval '1 hour'-now()) FROM ll_requests""").fetchone()
+                if count < self.maximum:
+                    db.execute("INSERT INTO ll_requests DEFAULT VALUES")
+                    return
+            time.sleep(max(1, float(delay)+.1))
 
 
 def request_json_with_retry(
@@ -173,32 +164,11 @@ def request_json_with_retry(
         if attempt == max_retries:
             break
         delay = backoff_base * (2 ** (attempt - 1))
-        print(f"[retry] Pokušaj {attempt}/{max_retries} za {url} nije uspio ({last_exc}). Čekam {delay:.1f}s...")
+        log(attempt=attempt, retry_seconds=delay, error=type(last_exc).__name__)
         time.sleep(delay)
 
     assert last_exc is not None
     raise last_exc
-
-
-def ensure_schema_extensions(conn: psycopg.Connection) -> None:
-    with conn.cursor() as cur:
-        cur.execute(
-            """
-            ALTER TABLE launches
-                ADD COLUMN IF NOT EXISTS status_name TEXT,
-                ADD COLUMN IF NOT EXISTS orbit_name TEXT,
-                ADD COLUMN IF NOT EXISTS mission_type TEXT,
-                ADD COLUMN IF NOT EXISTS reason_category TEXT,
-                ADD COLUMN IF NOT EXISTS reason_detail TEXT;
-            """
-        )
-
-
-def start_etl_run(conn: psycopg.Connection) -> int:
-    with conn.cursor() as cur:
-        cur.execute("INSERT INTO etl_runs (status) VALUES ('running') RETURNING id;")
-        row = cur.fetchone()
-        return int(row[0])
 
 
 def finish_etl_run(
@@ -280,24 +250,6 @@ def upsert_launch(
         )
         row = cur.fetchone()
         return int(row[0])
-
-
-def update_launch_reason(
-    conn: psycopg.Connection,
-    launch_id: int,
-    reason_category: str,
-    reason_detail: str | None,
-) -> None:
-    with conn.cursor() as cur:
-        cur.execute(
-            """
-            UPDATE launches
-            SET reason_category = %s,
-                reason_detail = COALESCE(%s, reason_detail)
-            WHERE id = %s;
-            """,
-            (reason_category, reason_detail, launch_id),
-        )
 
 
 def fetch_and_upsert_weather(
@@ -386,57 +338,6 @@ def fetch_and_upsert_weather(
     return True, sample
 
 
-def process_launch_batch(
-    client: httpx.Client,
-    conn: psycopg.Connection,
-    items: list[Any],
-    forecast_url: str,
-    archive_url: str,
-    max_retries: int,
-    backoff_base: float,
-) -> tuple[int, int]:
-    launches_count = 0
-    weather_count = 0
-
-    for item in items:
-        if not isinstance(item, dict):
-            continue
-        net_dt, date_str, hour_slot = parse_net_utc(item.get("net"))
-        initial_cat, initial_detail = classify_reason(item, None)
-        launch_id = upsert_launch(conn, item, net_dt, initial_cat, initial_detail)
-        launches_count += 1
-
-        pad = item.get("pad") or {}
-        lat_raw = pad.get("latitude")
-        lon_raw = pad.get("longitude")
-        if net_dt is not None and date_str and hour_slot and lat_raw is not None and lon_raw is not None:
-            try:
-                saved, sample = fetch_and_upsert_weather(
-                    client=client,
-                    conn=conn,
-                    launch_id=launch_id,
-                    lat=float(lat_raw),
-                    lon=float(lon_raw),
-                    net_dt=net_dt,
-                    date_str=date_str,
-                    hour_slot=hour_slot,
-                    forecast_url=forecast_url,
-                    archive_url=archive_url,
-                    max_retries=max_retries,
-                    backoff_base=backoff_base,
-                )
-                if saved:
-                    weather_count += 1
-                    refined_cat, refined_detail = classify_reason(item, sample)
-                    if refined_cat != initial_cat or refined_detail != initial_detail:
-                        update_launch_reason(conn, launch_id, refined_cat, refined_detail)
-                time.sleep(0.15)
-            except Exception as w_exc:
-                print(f"[warn] Greška pri dohvatu vremena za launch_id={launch_id}: {w_exc}")
-
-    return launches_count, weather_count
-
-
 def fetch_launch_pages(
     client: httpx.Client,
     url: str,
@@ -464,7 +365,9 @@ def fetch_launch_pages(
             max_retries=max_retries,
             backoff_base=backoff_base,
         )
-        page_items = payload.get("results") or []
+        if not isinstance(payload.get("results"), list):
+            raise ValueError("Invalid launch response")
+        page_items = payload["results"]
         if not isinstance(page_items, list) or not page_items:
             break
 
@@ -477,105 +380,94 @@ def fetch_launch_pages(
     return items[:max_items]
 
 
-def run_etl_cycle(db_url: str, ll2_limiter: RateLimiter) -> None:
-    ll2_base = os.getenv("LL2_BASE_URL", "https://ll.thespacedevs.com/2.2.0").rstrip("/")
-    forecast_url = os.getenv("OPEN_METEO_FORECAST_URL", "https://api.open-meteo.com/v1/forecast")
-    archive_url = os.getenv("OPEN_METEO_ARCHIVE_URL", "https://archive-api.open-meteo.com/v1/archive")
-    limit_per_run = env_int("ETL_LAUNCH_LIMIT", 100)
-    include_history = env_bool("ETL_INCLUDE_HISTORY", True)
-    history_days = max(1, env_int("ETL_HISTORY_DAYS", 365))
-    history_limit = env_int("ETL_HISTORY_LIMIT", 1000)
-    timeout_sec = env_float("HTTP_TIMEOUT_SECONDS", 15.0)
-    max_retries = env_int("HTTP_MAX_RETRIES", 3)
-    backoff_base = env_float("HTTP_BACKOFF_BASE", 1.5)
-
-    launches_upserted = 0
-    weather_upserted = 0
-
-    with psycopg.connect(db_url, connect_timeout=5) as conn:
-        ensure_schema_extensions(conn)
+def run_source(source, job=None):
+    url = os.environ["DATABASE_URL"]
+    limit = env_int("ETL_LAUNCH_LIMIT", 100)
+    retry = dict(max_retries=max(1, env_int("HTTP_MAX_RETRIES", 3)),
+                 backoff_base=env_float("HTTP_BACKOFF_BASE", 1.5))
+    with psycopg.connect(url, connect_timeout=5) as conn:
+        if job:
+            conn.execute("UPDATE etl_runs SET status='running' WHERE id=%s", (job,))
+        else:
+            job = conn.execute("INSERT INTO etl_runs(status,source) VALUES ('running',%s) RETURNING id",
+                               (source,)).fetchone()[0]
         conn.commit()
-        run_id = start_etl_run(conn)
-        conn.commit()
+        fetched = stored = errors = 0
+        problem = None
         try:
-            with httpx.Client(timeout=timeout_sec) as client:
-                upcoming_items = fetch_launch_pages(
-                    client=client,
-                    url=f"{ll2_base}/launch/upcoming/",
-                    params={},
-                    limiter=ll2_limiter,
-                    max_items=limit_per_run,
-                    max_retries=max_retries,
-                    backoff_base=backoff_base,
-                )
-                up_l, up_w = process_launch_batch(
-                    client=client,
-                    conn=conn,
-                    items=upcoming_items,
-                    forecast_url=forecast_url,
-                    archive_url=archive_url,
-                    max_retries=max_retries,
-                    backoff_base=backoff_base,
-                )
-                launches_upserted += up_l
-                weather_upserted += up_w
-
-                if include_history and history_limit > 0:
-                    now_utc = datetime.now(timezone.utc)
-                    since_iso = (now_utc - timedelta(days=history_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
-                    until_iso = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
-                    hist_items = fetch_launch_pages(
-                        client=client,
-                        url=f"{ll2_base}/launch/previous/",
-                        params={
-                            "net__gte": since_iso,
-                            "net__lte": until_iso,
-                        },
-                        limiter=ll2_limiter,
-                        max_items=history_limit,
-                        max_retries=max_retries,
-                        backoff_base=backoff_base,
-                    )
-                    hist_l, hist_w = process_launch_batch(
-                        client=client,
-                        conn=conn,
-                        items=hist_items,
-                        forecast_url=forecast_url,
-                        archive_url=archive_url,
-                        max_retries=max_retries,
-                        backoff_base=backoff_base,
-                    )
-                    launches_upserted += hist_l
-                    weather_upserted += hist_w
-
-            finish_etl_run(conn, run_id, "success", launches_upserted, weather_upserted, None)
-            conn.commit()
-            print(f"[etl] Run #{run_id} završen: launches={launches_upserted}, weather={weather_upserted}")
+            with httpx.Client(timeout=env_float("HTTP_TIMEOUT_SECONDS", 15)) as client:
+                if source == "launches":
+                    base = os.getenv("LL2_BASE_URL", "https://ll.thespacedevs.com/2.2.0").rstrip("/")
+                    limiter = RateLimiter(env_int("LL2_RATE_LIMIT_PER_HOUR", 15))
+                    feeds = [("upcoming", {}, limit)]
+                    if env_bool("ETL_INCLUDE_HISTORY", True):
+                        now = datetime.now(timezone.utc)
+                        since = now - timedelta(days=env_int("ETL_HISTORY_DAYS", 365))
+                        feeds.append(("previous", {"net__gte": since.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                                  "net__lte": now.strftime("%Y-%m-%dT%H:%M:%SZ")},
+                                      env_int("ETL_HISTORY_LIMIT", 1000)))
+                    for feed, params, count in feeds:
+                        items = fetch_launch_pages(client, f"{base}/launch/{feed}/", params, limiter, count, **retry)
+                        fetched += len(items)
+                        for item in items:
+                            if not item.get("id"):
+                                errors += 1
+                                continue
+                            net, _, _ = parse_net_utc(item.get("net"))
+                            upsert_launch(conn, item, net, *classify_reason(item, None))
+                            stored += 1
+                else:
+                    n = min(75, limit) if os.getenv("ETL_JOB") else env_int("WEATHER_BATCH", 75)
+                    pads = conn.execute("""SELECT l.id,net_utc,latitude,longitude FROM launches l LEFT JOIN launch_weather w ON w.launch_id=l.id AND w.hour_utc=date_trunc('hour',l.net_utc)
+                        WHERE latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180
+                        AND net_utc BETWEEN now() - make_interval(days => %s) AND now()+interval '15 days'
+                        ORDER BY w.fetched_at ASC NULLS FIRST, abs(extract(epoch from net_utc-now())),l.id LIMIT %s""",
+                        (env_int("ETL_HISTORY_DAYS", 365), n)).fetchall()
+                    if not pads:
+                        raise ValueError("No matching launch sites")
+                    for uid, net, lat, lng in pads:
+                        _, day, hour = parse_net_utc(net.isoformat())
+                        try:
+                            saved, _ = fetch_and_upsert_weather(client, conn, uid, lat, lng, net, day, hour,
+                                os.getenv("OPEN_METEO_FORECAST_URL", "https://api.open-meteo.com/v1/forecast"),
+                                os.getenv("OPEN_METEO_ARCHIVE_URL", "https://archive-api.open-meteo.com/v1/archive"),
+                                **retry)
+                            fetched += 1
+                            stored += int(saved)
+                            errors += int(not saved)
+                            time.sleep(.15)
+                        except httpx.HTTPStatusError as exc:
+                            if exc.response.status_code != 400:
+                                raise
+                            errors += 1
+                if errors:
+                    problem = f"{errors} missing or invalid records"
+            state = "success" if not errors else ("partial" if stored else "failed")
         except Exception as exc:
             conn.rollback()
-            finish_etl_run(conn, run_id, "failed", launches_upserted, weather_upserted, str(exc)[:1000])
-            conn.commit()
-            print(f"[etl] Run #{run_id} neuspješan (postojeći podaci u bazi ostaju dostupni): {exc}")
-
-
-def main() -> None:
-    db_url = os.getenv("DATABASE_URL")
-    if not db_url:
-        raise RuntimeError("DATABASE_URL nije postavljen.")
-
-    max_per_hour = env_int("LL2_RATE_LIMIT_PER_HOUR", 15)
-    poll_interval = env_int("ETL_INTERVAL_SECONDS", 900)
-    run_once = os.getenv("ETL_RUN_ONCE", "false").lower() in {"1", "true", "yes"}
-
-    limiter = RateLimiter(max_requests_per_hour=max_per_hour)
-    print(f"RocketStorm DISL Worker pokrenut (limit={max_per_hour}/h, interval={poll_interval}s, run_once={run_once}).")
-
-    while True:
-        run_etl_cycle(db_url=db_url, ll2_limiter=limiter)
-        if run_once:
-            break
-        time.sleep(max(10, poll_interval))
+            state, stored = "failed", 0
+            problem = type(exc).__name__
+            if isinstance(exc, httpx.HTTPStatusError):
+                problem += f" HTTP {exc.response.status_code}"
+            if isinstance(exc, ValueError):
+                problem += " (check source data and launch coverage)"
+        conn.execute("UPDATE etl_runs SET fetched=%s WHERE id=%s", (fetched, job))
+        finish_etl_run(conn, job, state, stored if source=="launches" else 0,
+                       stored if source=="weather" else 0, problem)
+        conn.commit()
+        log(source=source, run_id=job, status=state, fetched=fetched, stored=stored, error=problem)
 
 
 if __name__ == "__main__":
-    main()
+    while True:
+        try:
+            if os.getenv("ETL_JOB"):
+                run_source(os.environ["ETL_SOURCE"], int(os.environ["ETL_JOB"]))
+            else:
+                run_source("launches")
+                run_source("weather")
+        except psycopg.Error as error:
+            log(error=type(error).__name__)
+        if env_bool("ETL_RUN_ONCE", False):
+            break
+        time.sleep(max(10, env_int("ETL_INTERVAL_SECONDS", 900)))

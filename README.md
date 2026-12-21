@@ -1,22 +1,16 @@
-﻿# RocketStorm · Phase 2
+﻿# RocketStorm · Phase 3
 
-RocketStorm connects a launch and weather dashboard with a browser-based spaceflight game. The interface supports English, Bosnian, Catalan, Spanish and Italian.
+RocketStorm connects a launch and weather dashboard with a browser-based spaceflight game. Core analytics and the simulator support English, Bosnian, Catalan, Spanish and Italian. New administration and profile controls use English.
 
 ## Local setup
 
-Use Docker Desktop with Linux containers and Docker Compose v2. Run the following in PowerShell from the repository root.
+Use Docker Desktop with Linux containers and Docker Compose v2. In PowerShell from the repository root, run one command.
 
 ```powershell
-if (!(Test-Path .env)) { Copy-Item .env.example .env }
+.\start.ps1
 ```
 
-For a new installation, replace both placeholders in `.env` with different random secrets before starting PostgreSQL. Generate each value separately with `docker run --rm python:3.12-slim python -c "import secrets; print(secrets.token_hex(32))"`. The template builds DATABASE_URL from the database settings. Existing volumes retain their original credentials. Keep `.env` private.
-
-```powershell
-docker compose up -d --build --wait
-docker compose ps
-Invoke-RestMethod http://localhost:8000/health
-```
+This creates a private .env with generated credentials on first use. For an existing installation keep .env and the database volume together. Never publish secrets. Set UI_ORIGINS for alternate UI origins. DB_POOL defaults to true. Use the same PostgreSQL credentials as the existing database.
 
 Open [RocketStorm](http://localhost:8081) or [interactive API docs](http://localhost:8000/docs). The web client expects localhost on port 8000. PostgreSQL uses port 5432. Run `docker compose down` to stop services while retaining the named database volume.
 
@@ -34,14 +28,14 @@ The flight model, fuel limits and weather thresholds are educational game rules.
 
 - **web** serves HTML, CSS and JavaScript with Nginx. Rebuild with `docker compose up -d --build --no-deps web` after frontend changes.
 - **api** runs FastAPI and reads PostgreSQL. It handles JWT authentication and can launch the mounted worker script for a manual import.
-- **worker** fetches upcoming launches and up to 365 days of history by default. It matches hourly weather to launch sites and UTC times. Each process applies its own Launch Library request budget. Avoid overlapping manual and scheduled runs.
+- **worker** fetches upcoming launches and up to 365 days of history by default. It matches hourly weather to launch sites and UTC times. Workers share a Launch Library request ledger in PostgreSQL. Avoid overlapping manual and scheduled runs.
 - **db** runs PostgreSQL 16. The initial schema is in [db/init.sql](db/init.sql). Launches use unique external IDs and weather uses a unique launch and hour pair. The other tables store users and ETL runs.
 
 A new dashboard can be empty until the first import commits. Source availability and rate limits affect import duration. Individual weather samples may be missing. If a cycle fails, check the last successful sync and the ETL log. Use `docker compose logs --tail 50 worker api` to investigate.
 
 ### Admin workflow
 
-Register the first admin in the Analytics panel with a username of at least three characters and a password of at least six. Choose a long unique password. Additional admin registrations require an existing admin session. Log in to view ETL logs or trigger a cycle. HTTP 202 indicates that the process started. Reload the logs to confirm success and row counts. Reloading the page clears the browser's in-memory token.
+Create the first admin on an empty installation with `docker compose exec api python accounts.py`. Sign in from Analytics. Users can register themselves and save a preferred launch site. Choose a long unique password. Additional admin registrations require an existing admin session. Log in to view ETL logs or trigger a cycle. HTTP 202 indicates that the process started. Reload the logs to confirm success and row counts. Reloading the page clears the browser's in-memory token.
 
 ### API routes
 
@@ -53,6 +47,8 @@ Register the first admin in the Analytics panel with a username of at least thre
 | POST | `/api/v1/auth/register`, `/api/v1/auth/login` |
 | GET | `/api/v1/auth/me`, `/api/v1/admin/etl/runs` |
 | POST | `/api/v1/admin/etl/run` |
+
+Additional routes include authentication refresh and logout, user management, trend summaries, usage statistics and per-source ETL run, results and history. Access analytics with an authenticated session. See the examples below and [full API examples](http://localhost:8000/docs).
 
 ## Tests
 
@@ -66,8 +62,54 @@ $env:NODE_PATH = "$env:TEMP\rocketstorm-browser-check\node_modules"
 node --test tests/browser.cjs
 ```
 
-See [load test results and reproduction steps](docs/LOAD_TEST.md) for the Locust workload.
+Run `.\loadtest\compare.ps1` to reproduce the Phase 3 load comparison below. The older LOAD_TEST.md describes a historical pre-authentication run.
 
 ## Sources
 
 [Launch Library 2](https://ll.thespacedevs.com/docs), [Open-Meteo](https://open-meteo.com/), [JPL planetary data](https://ssd.jpl.nasa.gov/planets/phys_par.html), [JPL satellite data](https://ssd.jpl.nasa.gov/sats/phys_par/), [Natural Earth boundaries](https://www.naturalearthdata.com/) and NASA Blue Marble imagery distributed with [three-globe](https://github.com/vasturiano/three-globe).
+
+## Phase 3 verification · 21 December 2026
+
+## Start and demo
+
+Run `.\start.ps1` from the repository root in PowerShell with Docker Desktop running. The script generates two local random secrets if .env does not exist. Keep existing credentials for an existing volume. Use `docker compose exec api python accounts.py` once for a first administrator in an empty installation. The local terminal prompts for credentials. Do not use the test accounts in a real deployment.
+
+1. Open http://localhost:8081 and create a normal account. Edit the preferred location to personalise the initial dashboard. Use an exact site name from the suggestions and apply a UTC date range. The chart follows these filters. The globe also narrows the cards and table.
+2. Log out and sign in as an administrator. Inspect Users, Data imports, Usage and Source data. Start launches, refresh history until it finishes, then run weather. A 202 only means queued. The background service also processes both sources automatically.
+3. For a safe outage demo, run `.\tests\check.ps1` in another terminal. It uses a fresh database and local HTTP source. The last phase injects a 503, verifies that the last saved rows are unchanged and prints the degraded health response. Never interrupt the live database.
+4. To illustrate the simulation, open Launch Lab, choose Mars, inspect the mass hint, then vary wind and storm settings. This does not create analytics rows.
+
+## Endpoints
+
+Use [Swagger](http://localhost:8000/docs) for the full interactive reference. All paths below use /api/v1 except /health. Send an Authorization header with the Bearer access token for protected calls. Login and refresh return an access JWT with expires_in in seconds and a seven-day opaque refresh credential. Exchanging a refresh token invalidates its old session. Logout consumes the refresh token. Password resets, role changes and deactivation revoke sessions. Reloading a tab discards its in-memory credentials.
+
+```powershell
+$api = 'http://localhost:8000/api/v1'
+$cred = Get-Credential
+$body = @{ username = $cred.UserName; password = $cred.GetNetworkCredential().Password } | ConvertTo-Json
+$session = Invoke-RestMethod "$api/auth/login" -Method Post -ContentType application/json -Body $body
+$headers = @{ Authorization = "Bearer $($session.access_token)" }
+Invoke-RestMethod "$api/analytics/trends?start=2026-01-01&end=2026-12-31" -Headers $headers
+Invoke-RestMethod "$api/launches?limit=10&offset=0" -Headers $headers
+Invoke-RestMethod 'http://localhost:8000/health'
+Invoke-RestMethod "$api/auth/logout" -Method Post -ContentType application/json -Body (@{refresh_token=$session.refresh_token} | ConvertTo-Json)
+```
+
+## Validation
+
+- `.\tests\check.ps1` runs the API, database, worker and Nginx with fixture feeds. It removes its private Compose project afterwards.
+- `node --test tests/browser.cjs` uses Edge and playwright-core. Use the install command above.
+- `.\loadtest\compare.ps1` creates a disposable network and fixture database. It runs Locust 2.32.5 against five local read endpoints for 60 s per configuration, adding five users per second. It authenticates once outside the measured requests. All simulated users share a test account.
+
+| Connection strategy | Users | Requests | RPS | Median ms | p95 ms | p99 ms | Failures |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Open per operation | 10 | 518 | 8.74 | 140 | 270 | 320 | 0 |
+| Open per operation | 50 | 1587 | 26.68 | 730 | 1400 | 1700 | 0 |
+| Pool, 2–12 connections | 10 | 576 | 9.76 | 21 | 55 | 94 | 0 |
+| Pool, 2–12 connections | 50 | 2411 | 40.69 | 41 | 240 | 3800 | 0 |
+
+Median and p95 use Locust's approximate percentile table.  Each run used the same 430 synthetic launches, 344 matching weather rows and random 0.5–1.5 s client waits. The API checks sessions, queries data and writes a usage event. Creating a database connection at each step was a plausible bottleneck. Reusing connections improved p95 by 82.9% at 50 users. The p99 regression warrants repeated tests and pool wait instrumentation. Local parallel Docker activity and random request mixes limit causal conclusions.
+
+## Operational limits
+
+PostgreSQL is a single node. Docker separates processes, without database replication or failover. Usage aggregates cover the top 100 routes and accounts over 24 hours. Import quotas use a shared database ledger for Launch Library. Open-Meteo uses bounded batches and pacing. Manual cycles and browser requests also consume provider quota. Avoid repeated triggers. In-flight manual jobs are subprocesses and can be interrupted by a container restart. The UI uses English for new admin and account controls. External data storage and release permissions must be checked before public redistribution.

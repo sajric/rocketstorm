@@ -28,7 +28,9 @@ services:
     command: python /tests/source.py
   api:
     build: ./api
-    environment: *config
+    environment:
+      <<: *config
+      DB_POOL: ${DB_POOL:-true}
     depends_on:
       db:
         condition: service_healthy
@@ -50,6 +52,16 @@ services:
     profiles: [import]
     environment: *config
     depends_on: [api, source]
+  locust:
+    image: locustio/locust:2.32.5
+    profiles: [benchmark]
+    volumes:
+      - ./loadtest:/test:ro
+    environment:
+      LOAD_FIXTURE: "yes"
+    depends_on:
+      api:
+        condition: service_healthy
 networks:
   default:
     internal: true

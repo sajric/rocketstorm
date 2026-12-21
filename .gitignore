@@ -4,3 +4,13 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .DS_Store
+
+# Local academic deliverables
+/docs/RocketStorm-*.pdf
+/docs/report.html
+/docs/slides.html
+/docs/admin.png
+/docs/lab.png
+/docs/trend.png
+/docs/PHASE3.md
+/docs/phase3-locust.txt

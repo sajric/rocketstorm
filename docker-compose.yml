@@ -17,6 +17,8 @@
 
   api:
     build: ./api
+    environment:
+      DB_POOL: ${DB_POOL:-true}
     container_name: rocketstorm_api
     env_file:
       - .env
@@ -25,6 +27,11 @@
     depends_on:
       db:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
     ports:
       - "8000:8000"
 
@@ -34,7 +41,7 @@
     env_file:
       - .env
     depends_on:
-      db:
+      api:
         condition: service_healthy
 
   web:
